@@ -1,41 +1,51 @@
-const NAV_ORDER = ['home', 'map', 'predictions', 'routes', 'hub', 'lidar', 'analytics', 'alerts', 'about'];
-
 const PAGE_META = {
-  home: { label: 'Overview', cta: 'Open Live Map', ctaTarget: 'map', fullBleed: true },
-  map: { label: 'Live Map', cta: 'Forecast View', ctaTarget: 'predictions', fullBleed: false },
-  predictions: { label: 'Forecast', cta: 'Compare Routes', ctaTarget: 'routes', fullBleed: false },
-  routes: { label: 'Routes', cta: 'Howrah Hub', ctaTarget: 'hub', fullBleed: false },
-  hub: { label: 'Howrah Hub', cta: 'LiDAR Scan', ctaTarget: 'lidar', fullBleed: false },
-  lidar: { label: 'LiDAR Scan', cta: 'Analytics', ctaTarget: 'analytics', fullBleed: false },
-  analytics: { label: 'Analytics', cta: 'View Alerts', ctaTarget: 'alerts', fullBleed: false },
-  alerts: { label: 'Alerts', cta: 'Open Live Map', ctaTarget: 'map', fullBleed: false },
-  about: { label: 'About', cta: 'Open Live Map', ctaTarget: 'map', fullBleed: true }
+  home: { label: 'Overview', cta: 'Corridor Map', ctaTarget: 'map' },
+  map: { label: 'Corridor Map', cta: 'Forecast', ctaTarget: 'predictions' },
+  hub: { label: 'Howrah Platforms', cta: 'Sensor Grid', ctaTarget: 'lidar' },
+  lidar: { label: 'Sensor Grid', cta: 'Reports', ctaTarget: 'analytics' },
+  predictions: { label: 'Forecast', cta: 'Routes', ctaTarget: 'routes' },
+  routes: { label: 'Routes', cta: 'Howrah Platforms', ctaTarget: 'hub' },
+  alerts: { label: 'Incidents', cta: 'Corridor Map', ctaTarget: 'map' },
+  analytics: { label: 'Reports', cta: 'Incidents', ctaTarget: 'alerts' },
+  about: { label: 'System Specs', cta: 'Corridor Map', ctaTarget: 'map' }
 };
 
-// Non-overlapping schematic layout inside viewBox="0 0 660 360"
+const HUB_CODES = {
+  1: 'SDH',
+  2: 'ESP',
+  3: 'HWH',
+  4: 'PKS',
+  5: 'SHM',
+  6: 'DDJ'
+};
+
+// Non-overlapping schematic coordinates inside viewBox="0 0 660 360"
 const MAP_LAYOUT = {
-  1: { x: 432, y: 196, lx: 22, ly: -14, anchor: 'start', short: 'Sealdah' },
-  2: { x: 308, y: 208, lx: -24, ly: -14, anchor: 'end', short: 'Esplanade' },
-  3: { x: 208, y: 146, lx: -18, ly: -10, anchor: 'end', short: 'Howrah' },
-  4: { x: 326, y: 288, lx: 18, ly: -6, anchor: 'start', short: 'Park St' },
-  5: { x: 112, y: 264, lx: 0, ly: -32, anchor: 'middle', short: 'Shalimar' },
-  6: { x: 534, y: 80, lx: 0, ly: -32, anchor: 'middle', short: 'Dum Dum' }
+  1: { x: 432, y: 196, lx: 22, ly: -10, anchor: 'start', short: 'Sealdah' },
+  2: { x: 308, y: 208, lx: -22, ly: -10, anchor: 'end', short: 'Esplanade' },
+  3: { x: 208, y: 146, lx: -20, ly: -10, anchor: 'end', short: 'Howrah' },
+  4: { x: 326, y: 288, lx: 20, ly: -4, anchor: 'start', short: 'Park St' },
+  5: { x: 112, y: 264, lx: 0, ly: -28, anchor: 'middle', short: 'Shalimar' },
+  6: { x: 534, y: 80, lx: 0, ly: -28, anchor: 'middle', short: 'Dum Dum' }
 };
 
 const CORRIDORS = [
-  { from: 5, to: 3, dur: '6.2s' },
-  { from: 3, to: 2, dur: '4.4s' },
-  { from: 2, to: 1, dur: '3.6s' },
-  { from: 2, to: 4, dur: '5.1s' },
-  { from: 1, to: 4, dur: '5.8s' },
-  { from: 1, to: 6, dur: '4.9s' },
-  { from: 3, to: 1, dur: '6.8s' }
+  { from: 5, to: 3 },
+  { from: 3, to: 2 },
+  { from: 2, to: 1 },
+  { from: 2, to: 4 },
+  { from: 1, to: 4 },
+  { from: 1, to: 6 },
+  { from: 3, to: 1 }
 ];
 
 const state = {
   route: 'home',
+  theme: localStorage.getItem('crowdflow-theme') === 'dark' ? 'dark' : 'light',
   hubs: [],
   hubQuery: '',
+  sortBy: 'density',
+  sortDir: 'desc',
   platforms: [],
   editingPlatform: null,
   howrahSensors: null,
@@ -55,15 +65,13 @@ const state = {
   shiftLog: [],
   selectedHubId: 1,
   forecastIndex: 0,
-  simulationEnabled: true,
-  wsConnected: false
+  simulationEnabled: true
 };
 
 const appEl = document.getElementById('app');
 const sidebarEl = document.getElementById('sidebar');
 const scrimEl = document.getElementById('scrim');
 const menuBtn = document.getElementById('menu-btn');
-const navRail = document.getElementById('nav-rail');
 const topbarPage = document.getElementById('topbar-page');
 const topbarCta = document.getElementById('topbar-cta');
 const navAlertCount = document.getElementById('nav-alert-count');
@@ -72,8 +80,6 @@ const liveDotEl = document.getElementById('live-dot');
 const wsMetaEl = document.getElementById('ws-meta');
 const clockEl = document.getElementById('topbar-clock');
 const toastStackEl = document.getElementById('toast-stack');
-
-const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function esc(str) {
   return String(str ?? '')
@@ -91,25 +97,25 @@ function densityLabel(d) {
   return 'low';
 }
 
-function densityColor(d) {
-  if (d >= 90) return '#dc4a3d';
-  if (d >= 75) return '#df7230';
-  if (d >= 50) return '#d9a12b';
-  return '#2ea06c';
+function densityToken(d) {
+  if (d >= 90) return 'var(--sig-crit)';
+  if (d >= 75) return 'var(--sig-high)';
+  if (d >= 50) return 'var(--sig-mod)';
+  return 'var(--sig-low)';
+}
+
+function severityToken(type) {
+  if (type === 'critical') return 'var(--sig-crit)';
+  if (type === 'high') return 'var(--sig-high)';
+  if (type === 'success') return 'var(--sig-low)';
+  return 'var(--sig-info)';
 }
 
 function recommendedAction(d) {
   if (d >= 90) return 'Activate entry throttling and divert surface arrivals.';
-  if (d >= 75) return 'Open auxiliary exit gates and push diversion signage.';
-  if (d >= 50) return 'Maintain normal platform dispatch; monitor inflow delta.';
+  if (d >= 75) return 'Open auxiliary exit gates and post diversion signage.';
+  if (d >= 50) return 'Maintain normal platform dispatch; watch inflow delta.';
   return 'Nominal flow. Standard staffing sufficient.';
-}
-
-function severityColor(type) {
-  if (type === 'critical') return '#dc4a3d';
-  if (type === 'high') return '#df7230';
-  if (type === 'success') return '#2ea06c';
-  return '#5e92c8';
 }
 
 function formatCompact(n) {
@@ -139,22 +145,17 @@ function formatLogTime(iso) {
   }
 }
 
-async function request(path, options) {
-  const res = await fetch(`${API}${path}`, options);
-  const ct = res.headers.get('content-type') ?? '';
-  if (!res.ok || !ct.includes('application/json')) {
-    let msg = `Request failed (${res.status})`;
-    if (!ct.includes('application/json')) {
-      msg = `Server returned non-JSON response (${res.status}). Expected JSON API, got HTML.`;
-    }
-    try {
-      const body = await res.json();
-      if (body && body.error) msg = body.error;
-    } catch {
-      // keep default message
-    }
-    throw new Error(msg);
+function applyTheme(theme) {
+  state.theme = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', state.theme);
+  try {
+    localStorage.setItem('crowdflow-theme', state.theme);
+  } catch {
+    // Ignore storage unavailability
   }
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.setTheme === state.theme);
+  });
 }
 
 function showToast(message, kind = 'info') {
@@ -165,30 +166,9 @@ function showToast(message, kind = 'info') {
   toastStackEl.appendChild(el);
   setTimeout(() => {
     el.style.opacity = '0';
-    el.style.transition = 'opacity 220ms ease';
-    setTimeout(() => el.remove(), 240);
-  }, 3400);
-}
-
-function animateNumber(el, target, opts = {}) {
-  if (!el) return;
-  const suffix = opts.suffix ?? '';
-  const duration = prefersReducedMotion ? 0 : (opts.duration ?? 680);
-  const current = parseFloat(el.dataset.val ?? el.textContent.replace(/[^\d.-]/g, '')) || 0;
-  el.dataset.val = String(target);
-  if (duration === 0 || current === target) {
-    el.textContent = `${opts.format ? opts.format(target) : Math.round(target)}${suffix}`;
-    return;
-  }
-  const start = performance.now();
-  function frame(now) {
-    const t = Math.min(1, (now - start) / duration);
-    const eased = 1 - Math.pow(1 - t, 3);
-    const val = current + (target - current) * eased;
-    el.textContent = `${opts.format ? opts.format(val) : Math.round(val)}${suffix}`;
-    if (t < 1) requestAnimationFrame(frame);
-  }
-  requestAnimationFrame(frame);
+    el.style.transition = 'opacity 180ms ease';
+    setTimeout(() => el.remove(), 200);
+  }, 3200);
 }
 
 function updateClock() {
@@ -250,8 +230,8 @@ function updateSimulationUI() {
   liveDotEl.classList.toggle('paused', !state.simulationEnabled);
   if (wsMetaEl) {
     wsMetaEl.textContent = state.simulationEnabled
-      ? '6 hubs · 108 sensor nodes'
-      : 'Manual hold · auto-drift paused';
+      ? '6 hubs · 108 nodes online'
+      : 'Manual hold · updates paused';
   }
 }
 
@@ -294,13 +274,14 @@ function getForecastPoints() {
 }
 
 function computeStats() {
-  if (!state.hubs.length) return { avg: 0, peak: 0, criticalCount: 0, inflow: 0 };
-  const densities = state.hubs.map((h) => h.density);
-  const avg = Math.round(densities.reduce((s, v) => s + v, 0) / densities.length);
-  const peak = Math.max(...densities);
-  const criticalCount = densities.filter((d) => d >= 90).length;
+  if (!state.hubs.length) return { avg: 0, peak: 0, peakName: '—', criticalCount: 0, highCount: 0, inflow: 0, outflow: 0 };
+  const avg = Math.round(state.hubs.reduce((s, h) => s + h.density, 0) / state.hubs.length);
+  const peakHub = state.hubs.reduce((best, h) => (h.density > best.density ? h : best), state.hubs[0]);
+  const criticalCount = state.hubs.filter((h) => h.density >= 90).length;
+  const highCount = state.hubs.filter((h) => h.density >= 75 && h.density < 90).length;
   const inflow = state.hubs.reduce((s, h) => s + (h.inflow || 0), 0);
-  return { avg, peak, criticalCount, inflow };
+  const outflow = state.hubs.reduce((s, h) => s + (h.outflow || 0), 0);
+  return { avg, peak: peakHub.density, peakName: peakHub.name, criticalCount, highCount, inflow, outflow };
 }
 
 function downloadCsvSnapshot() {
@@ -310,76 +291,7 @@ function downloadCsvSnapshot() {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  showToast('Exported live telemetry CSV snapshot.', 'success');
-}
-
-function renderCorridorSVG(opts = {}) {
-  const interactive = Boolean(opts.interactive);
-  const selectedId = state.selectedHubId;
-  const activeDivIds = new Set(state.diversions.filter((d) => d.active).map((d) => d.hub_id));
-
-  const corridorLines = CORRIDORS.map((c, idx) => {
-    const a = MAP_LAYOUT[c.from];
-    const b = MAP_LAYOUT[c.to];
-    if (!a || !b) return '';
-    const dPath = `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
-    return `
-      <path id="corridor-path-${idx}" d="${dPath}" fill="none" stroke="#2c333c" stroke-width="1.6" stroke-dasharray="3 4" />
-      <circle r="2.6" fill="#e2a83d" opacity="0.9">
-        <animateMotion dur="${c.dur}" repeatCount="indefinite" path="${dPath}" />
-      </circle>
-    `;
-  }).join('');
-
-  const pins = state.hubs
-    .map((h) => {
-      const p = MAP_LAYOUT[h.id];
-      if (!p) return '';
-      const color = densityColor(h.density);
-      const isSelected = interactive && h.id === selectedId;
-      const showPulse = h.density >= 75;
-      const hasDiversion = activeDivIds.has(h.id);
-      const dotR = isSelected ? 8 : 6.5;
-      const valX = p.x + p.lx;
-      const valY = p.y + p.ly + 14;
-      const lblX = p.x + p.lx;
-      const lblY = p.y + p.ly;
-
-      return `
-        <g class="${interactive ? 'pin-group' : ''}" ${interactive ? `data-hub="${h.id}" role="button" tabindex="0" aria-label="${esc(h.name)}, ${h.density} percent density${hasDiversion ? ', diversion active' : ''}"` : ''}>
-          ${hasDiversion ? `<circle cx="${p.x}" cy="${p.y}" r="19" fill="none" stroke="#e2a83d" stroke-width="1.2" stroke-dasharray="4 3" />` : ''}
-          ${showPulse ? `<circle id="pin-pulse-${h.id}" class="pulse-ring" cx="${p.x}" cy="${p.y}" r="11" fill="none" stroke="${color}" stroke-width="1.4" opacity="0.7" />` : `<circle id="pin-pulse-${h.id}" cx="${p.x}" cy="${p.y}" r="11" fill="none" stroke="${color}" stroke-width="1.4" opacity="0" />`}
-          <circle id="pin-halo-${h.id}" cx="${p.x}" cy="${p.y}" r="${isSelected ? 15 : 12}" fill="${color}" fill-opacity="${isSelected ? 0.24 : 0.13}" stroke="${isSelected ? '#eeece6' : 'none'}" stroke-width="1.2" />
-          <circle id="pin-dot-${h.id}" class="pin-core" cx="${p.x}" cy="${p.y}" r="${dotR}" fill="${color}" stroke="#0f1113" stroke-width="2" />
-          <text x="${lblX}" y="${lblY}" text-anchor="${p.anchor}" fill="#eeece6" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">${esc(p.short)}</text>
-          <text id="pin-val-${h.id}" x="${valX}" y="${valY}" text-anchor="${p.anchor}" fill="${color}" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="500">${h.density}%</text>
-        </g>
-      `;
-    })
-    .join('');
-
-  return `
-    <svg class="map-svg" viewBox="0 0 660 360" role="img" aria-label="Kolkata transit corridor density map">
-      <defs>
-        <pattern id="gridPat" width="44" height="44" patternUnits="userSpaceOnUse">
-          <path d="M 44 0 L 0 0 0 44" fill="none" stroke="#181c22" stroke-width="1" />
-        </pattern>
-      </defs>
-      <rect width="660" height="360" fill="#101317" />
-      <rect width="660" height="360" fill="url(#gridPat)" />
-      <path d="M 278 -10 C 266 56, 250 112, 238 158 C 224 210, 198 248, 152 292 C 118 324, 92 346, 70 370" fill="none" stroke="#192430" stroke-width="34" stroke-linecap="round" />
-      <path d="M 278 -10 C 266 56, 250 112, 238 158 C 224 210, 198 248, 152 292 C 118 324, 92 346, 70 370" fill="none" stroke="#223344" stroke-width="1" stroke-dasharray="6 8" opacity="0.7" />
-      <text x="172" y="294" fill="#4f6478" font-family="IBM Plex Mono, monospace" font-size="9.5" letter-spacing="0.14em" transform="rotate(-44 172 294)">HOOGHLY</text>
-      ${corridorLines}
-      <g transform="translate(468, 326)">
-        <circle cx="0" cy="0" r="3.5" fill="#2ea06c"/><text x="8" y="3.5" fill="#9ea3a8" font-family="IBM Plex Mono, monospace" font-size="9.5">LOW</text>
-        <circle cx="44" cy="0" r="3.5" fill="#d9a12b"/><text x="52" y="3.5" fill="#9ea3a8" font-family="IBM Plex Mono, monospace" font-size="9.5">MOD</text>
-        <circle cx="88" cy="0" r="3.5" fill="#df7230"/><text x="96" y="3.5" fill="#9ea3a8" font-family="IBM Plex Mono, monospace" font-size="9.5">HIGH</text>
-        <circle cx="136" cy="0" r="3.5" fill="#dc4a3d"/><text x="144" y="3.5" fill="#9ea3a8" font-family="IBM Plex Mono, monospace" font-size="9.5">CRIT</text>
-      </g>
-      ${pins}
-    </svg>
-  `;
+  showToast('CSV snapshot exported.', 'success');
 }
 
 function renderActiveDiversionBanner() {
@@ -388,184 +300,281 @@ function renderActiveDiversionBanner() {
   return active
     .map(
       (d) => `
-        <div class="diversion-strip stagger" style="--i:0">
-          <div class="diversion-text">
+        <div class="diversion-strip">
+          <div>
             <span class="diversion-tag">Diversion active</span>
             <strong>${esc(d.hub_name)}</strong> — ${esc(d.note)}
           </div>
-          <button type="button" class="btn btn-danger-ghost btn-sm" data-clear-diversion="${d.id}">Clear diversion</button>
+          <button type="button" class="btn btn-danger btn-sm" data-clear-diversion="${d.id}">Clear order</button>
         </div>
       `
     )
     .join('');
 }
 
+function renderCorridorSVG(opts = {}) {
+  const interactive = Boolean(opts.interactive);
+  const selectedId = state.selectedHubId;
+  const activeDivIds = new Set(state.diversions.filter((d) => d.active).map((d) => d.hub_id));
+
+  const lines = CORRIDORS.map((c) => {
+    const a = MAP_LAYOUT[c.from];
+    const b = MAP_LAYOUT[c.to];
+    if (!a || !b) return '';
+    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="var(--map-line)" stroke-width="1.6" stroke-dasharray="4 3" />`;
+  }).join('');
+
+  const pins = state.hubs
+    .map((h) => {
+      const p = MAP_LAYOUT[h.id];
+      if (!p) return '';
+      const color = densityToken(h.density);
+      const isSelected = interactive && h.id === selectedId;
+      const hasDiversion = activeDivIds.has(h.id);
+      const lblX = p.x + p.lx;
+      const lblY = p.y + p.ly;
+
+      return `
+        <g class="${interactive ? 'pin-group' : ''}" ${interactive ? `data-hub="${h.id}" role="button" tabindex="0" aria-label="${esc(h.name)}, ${h.density} percent density"` : ''}>
+          ${hasDiversion ? `<circle cx="${p.x}" cy="${p.y}" r="16" fill="none" stroke="var(--sig-crit)" stroke-width="1.4" stroke-dasharray="3 3" />` : ''}
+          ${isSelected ? `<circle id="pin-halo-${h.id}" cx="${p.x}" cy="${p.y}" r="13" fill="var(--brand-tint)" stroke="var(--accent)" stroke-width="1.6" />` : `<circle id="pin-halo-${h.id}" cx="${p.x}" cy="${p.y}" r="11" fill="${color}" fill-opacity="0.14" stroke="none" stroke-width="0" />`}
+          <circle id="pin-dot-${h.id}" class="pin-core" cx="${p.x}" cy="${p.y}" r="${isSelected ? 7.5 : 6}" fill="${color}" stroke="var(--map-pin-stroke)" stroke-width="2" />
+          <text x="${lblX}" y="${lblY}" text-anchor="${p.anchor}" fill="var(--ink)" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600">${esc(p.short)}</text>
+          <text id="pin-val-${h.id}" x="${lblX}" y="${lblY + 13}" text-anchor="${p.anchor}" fill="${color}" font-family="IBM Plex Mono, monospace" font-size="10.5" font-weight="600">${h.density}%</text>
+        </g>
+      `;
+    })
+    .join('');
+
+  return `
+    <svg class="map-svg" viewBox="0 0 660 360" role="img" aria-label="Kolkata transit corridor schematic map">
+      <defs>
+        <pattern id="gridPat" width="40" height="40" patternUnits="userSpaceOnUse">
+          <path d="M 40 0 L 0 0 0 40" fill="none" stroke="var(--map-grid)" stroke-width="1" />
+        </pattern>
+      </defs>
+      <rect width="660" height="360" fill="var(--map-bg)" />
+      <rect width="660" height="360" fill="url(#gridPat)" />
+      <path d="M 278 -10 C 266 56, 250 112, 238 158 C 224 210, 198 248, 152 292 C 118 324, 92 346, 70 370" fill="none" stroke="var(--map-river)" stroke-width="34" stroke-linecap="round" />
+      <path d="M 278 -10 C 266 56, 250 112, 238 158 C 224 210, 198 248, 152 292 C 118 324, 92 346, 70 370" fill="none" stroke="var(--map-river-dash)" stroke-width="1" stroke-dasharray="6 8" />
+      <text x="172" y="294" fill="var(--map-river-lbl)" font-family="IBM Plex Mono, monospace" font-size="9.5" font-weight="500" letter-spacing="0.12em" transform="rotate(-44 172 294)">HOOGHLY RIVER</text>
+      ${lines}
+      <g transform="translate(442, 330)">
+        <circle cx="0" cy="0" r="3.5" fill="var(--sig-low)"/><text x="8" y="3.5" fill="var(--ink-3)" font-family="IBM Plex Mono, monospace" font-size="9.5">LOW</text>
+        <circle cx="48" cy="0" r="3.5" fill="var(--sig-mod)"/><text x="56" y="3.5" fill="var(--ink-3)" font-family="IBM Plex Mono, monospace" font-size="9.5">MOD</text>
+        <circle cx="98" cy="0" r="3.5" fill="var(--sig-high)"/><text x="106" y="3.5" fill="var(--ink-3)" font-family="IBM Plex Mono, monospace" font-size="9.5">HIGH</text>
+        <circle cx="150" cy="0" r="3.5" fill="var(--sig-crit)"/><text x="158" y="3.5" fill="var(--ink-3)" font-family="IBM Plex Mono, monospace" font-size="9.5">CRIT</text>
+      </g>
+      ${pins}
+    </svg>
+  `;
+}
+
+function getSortedFilteredHubs() {
+  const q = state.hubQuery.trim().toLowerCase();
+  const filtered = q
+    ? state.hubs.filter((h) => {
+        const code = (HUB_CODES[h.id] || '').toLowerCase();
+        return (
+          h.name.toLowerCase().includes(q) ||
+          code.includes(q) ||
+          densityLabel(h.density).includes(q)
+        );
+      })
+    : [...state.hubs];
+
+  const dir = state.sortDir === 'asc' ? 1 : -1;
+  filtered.sort((a, b) => {
+    if (state.sortBy === 'name') return a.name.localeCompare(b.name) * dir;
+    if (state.sortBy === 'net') return ((a.inflow - a.outflow) - (b.inflow - b.outflow)) * dir;
+    if (state.sortBy === 'dwell') return (a.dwell - b.dwell) * dir;
+    return (a.density - b.density) * dir;
+  });
+  return filtered;
+}
+
+function sortArrow(col) {
+  if (state.sortBy !== col) return '';
+  return state.sortDir === 'asc' ? '↑' : '↓';
+}
+
 function renderHome() {
   const stats = computeStats();
-  const sealdah = getHub(1) || { density: 92, name: 'Sealdah Station' };
-  const sColor = densityColor(sealdah.density);
   const footfall = state.analytics?.today?.footfall ?? 2400000;
   const sensorsOnline = state.analytics?.today?.sensors_online ?? 98;
+  const activeDivCount = state.diversions.filter((d) => d.active).length;
+  const unreadCount = state.alerts.filter((a) => !a.read).length;
+
   const sevRank = { critical: 0, high: 1, info: 2, success: 3 };
-  const sortedAlerts = [...state.alerts].sort((a, b) => {
-    if (a.read !== b.read) return Number(a.read) - Number(b.read);
-    const rDiff = (sevRank[a.type] ?? 4) - (sevRank[b.type] ?? 4);
-    if (rDiff !== 0) return rDiff;
-    return b.id - a.id;
-  });
-  const shownAlerts = sortedAlerts.slice(0, 3);
-  const q = state.hubQuery.trim().toLowerCase();
-  const filteredHubs = q
-    ? state.hubs.filter((h) => h.name.toLowerCase().includes(q) || densityLabel(h.density).includes(q))
-    : state.hubs;
+  const shownAlerts = [...state.alerts]
+    .sort((a, b) => {
+      if (a.read !== b.read) return Number(a.read) - Number(b.read);
+      const rDiff = (sevRank[a.type] ?? 4) - (sevRank[b.type] ?? 4);
+      if (rDiff !== 0) return rDiff;
+      return b.id - a.id;
+    })
+    .slice(0, 4);
+
+  const hubs = getSortedFilteredHubs();
 
   return `
     <div class="view">
-      <section class="hero">
-        <img class="hero-photo" src="/assets/station.jpg" alt="Howrah Station concourse at dusk in Kolkata" />
-        <div class="hero-scrim"></div>
-        <div class="hero-inner">
-          <div class="hero-copy">
-            <div class="eyebrow">Kolkata metropolitan network</div>
-            <h1 class="hero-title">Transit flow across Kolkata, live.</h1>
-            <p class="hero-lead">Continuous density telemetry from six rail and metro interchanges with live dispatch overrides, corridor diversions, and shift handover logging.</p>
-            <div class="hero-actions">
-              <button type="button" class="btn btn-ivory" data-nav="map">Open Live Map</button>
-              <button type="button" class="btn btn-ghost" data-export-csv>Export CSV</button>
-              <button type="button" class="btn btn-ghost" data-print-report>Print Report</button>
-            </div>
-          </div>
-          <div class="hero-stat">
-            <div class="hero-stat-label">Sealdah live load</div>
-            <div class="hero-stat-value" id="hero-density-1" data-val="${sealdah.density}">${sealdah.density}%</div>
-            <div class="hero-stat-sub" id="hero-label-1" style="color:${sColor}">${densityLabel(sealdah.density)}</div>
-          </div>
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Network Overview</h1>
+          <p class="page-sub">Live passenger load across 6 Kolkata rail and metro hubs. Click any row to inspect or adjust.</p>
+        </div>
+        <div class="action-row no-print">
+          <button type="button" class="btn btn-secondary btn-sm" data-export-csv>Export CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-print-report>Print Report</button>
+          <button type="button" class="btn btn-primary btn-sm" id="quick-log-incident">Log Incident</button>
+        </div>
+      </div>
+
+      ${renderActiveDiversionBanner()}
+
+      <section class="kpi-grid" aria-label="Network metrics">
+        <div class="kpi-card">
+          <span class="kpi-label">Daily Footfall</span>
+          <span class="kpi-value">${formatCompact(footfall)}</span>
+          <span class="kpi-foot"><span>Total gate passes</span><span class="mono">${formatNumber(stats.inflow)}/hr in</span></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Network Average Load</span>
+          <span class="kpi-value" id="kpi-avg">${stats.avg}%</span>
+          <span class="kpi-foot"><span>6 monitored hubs</span><span class="mono" style="color:${densityToken(stats.avg)};text-transform:capitalize;">${densityLabel(stats.avg)}</span></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Peak Hub Occupancy</span>
+          <span class="kpi-value" id="kpi-peak" style="color:${densityToken(stats.peak)}">${stats.peak}%</span>
+          <span class="kpi-foot"><span id="kpi-peak-name">${esc(stats.peakName)}</span><span class="mono">${stats.criticalCount} critical</span></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Operational Status</span>
+          <span class="kpi-value">${sensorsOnline}%</span>
+          <span class="kpi-foot"><span>${unreadCount} unread incident${unreadCount === 1 ? '' : 's'}</span><span class="mono">${activeDivCount} diversion${activeDivCount === 1 ? '' : 's'}</span></span>
         </div>
       </section>
 
-      <div class="inner-wrap">
-        ${renderActiveDiversionBanner()}
-
-        <section class="kpi-strip stagger" style="--i:1" aria-label="Network summary metrics">
-          <div class="kpi-cell">
-            <span class="kpi-k">Daily footfall</span>
-            <span class="kpi-v" id="kpi-footfall">${formatCompact(footfall)}</span>
-            <span class="kpi-sub">Cumulative across 6 hubs</span>
-          </div>
-          <div class="kpi-cell">
-            <span class="kpi-k">Network average</span>
-            <span class="kpi-v" id="kpi-avg" data-val="${stats.avg}">${stats.avg}%</span>
-            <span class="kpi-sub">${stats.inflow ? `${formatNumber(stats.inflow)} / hr inflow` : 'Balanced flow'}</span>
-          </div>
-          <div class="kpi-cell">
-            <span class="kpi-k">Peak load</span>
-            <span class="kpi-v" id="kpi-peak" data-val="${stats.peak}" style="color:${densityColor(stats.peak)}">${stats.peak}%</span>
-            <span class="kpi-sub">${stats.criticalCount ? `${stats.criticalCount} hub above 90%` : 'Within safe ceiling'}</span>
-          </div>
-          <div class="kpi-cell">
-            <span class="kpi-k">Sensors online</span>
-            <span class="kpi-v">${sensorsOnline}%</span>
-            <span class="kpi-sub">${state.diversions.filter((d) => d.active).length} active diversion${state.diversions.filter((d) => d.active).length === 1 ? '' : 's'}</span>
-          </div>
-        </section>
-
-        <div class="grid-home">
-          <div style="display:flex;flex-direction:column;gap:20px;">
-            <section class="panel stagger" style="--i:2">
-              <div class="panel-head" style="flex-wrap:wrap;">
-                <h2 class="panel-title">Hub load ledger</h2>
-                <div class="action-row no-print">
-                  <input type="search" id="hub-search" class="input-ctrl compact" placeholder="Filter hub or band… (/)" value="${esc(state.hubQuery)}" aria-label="Filter hubs" />
-                  <button type="button" class="link-btn" data-nav="map">Map →</button>
-                </div>
+      <div class="grid-overview">
+        <div class="stack-16">
+          <section class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Station Telemetry</h2>
+              <div class="action-row no-print">
+                <input type="search" id="hub-search" class="input-ctrl compact" placeholder="Filter hub, code, or band…" value="${esc(state.hubQuery)}" aria-label="Filter stations" />
               </div>
-              <div>
-                ${
-                  filteredHubs.length
-                    ? filteredHubs
-                        .map((h) => {
-                          const color = densityColor(h.density);
-                          const lbl = densityLabel(h.density);
-                          const hasDiv = Boolean(getActiveDiversionForHub(h.id));
-                          return `
-                            <button type="button" class="ledger-row" data-open-hub="${h.id}">
-                              <span>
-                                <span class="hub-name">${esc(h.name)}${hasDiv ? ` <span class="mono" style="font-size:10px;color:var(--accent);margin-left:6px;letter-spacing:0.06em;">DIVERT</span>` : ''}</span>
-                                <span class="hub-flow">IN ${formatNumber(h.inflow)} · OUT ${formatNumber(h.outflow)} · ${h.dwell}m dwell</span>
-                              </span>
-                              <span class="meter-track">
-                                <span id="meter-${h.id}" class="meter-fill" style="--p:${(h.density / 100).toFixed(3)};background:${color}"></span>
-                              </span>
-                              <span id="density-${h.id}" class="density-num">${h.density}%</span>
-                              <span id="label-${h.id}" class="density-lbl" style="color:${color}">${lbl}</span>
-                            </button>
-                          `;
-                        })
-                        .join('')
-                    : `<div class="panel-body" style="color:var(--ink-2);">No hubs match “${esc(state.hubQuery)}”.</div>`
-                }
-              </div>
-            </section>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th><button type="button" class="sort-btn" data-sort="name">Station ${sortArrow('name')}</button></th>
+                    <th style="width:130px;">Capacity</th>
+                    <th class="num"><button type="button" class="sort-btn" data-sort="density">Load ${sortArrow('density')}</button></th>
+                    <th class="num"><button type="button" class="sort-btn" data-sort="net">Net Flow ${sortArrow('net')}</button></th>
+                    <th class="num"><button type="button" class="sort-btn" data-sort="dwell">Dwell ${sortArrow('dwell')}</button></th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${
+                    hubs.length
+                      ? hubs
+                          .map((h) => {
+                            const color = densityToken(h.density);
+                            const lbl = densityLabel(h.density);
+                            const net = h.inflow - h.outflow;
+                            const hasDiv = Boolean(getActiveDiversionForHub(h.id));
+                            return `
+                              <tr class="clickable" data-open-hub="${h.id}">
+                                <td>
+                                  <div class="hub-cell">
+                                    <span class="hub-code">${esc(HUB_CODES[h.id] || 'HUB')}</span>
+                                    <span>${esc(h.name)}</span>
+                                    ${hasDiv ? `<span class="divert-flag">DIVERT</span>` : ''}
+                                  </div>
+                                </td>
+                                <td>
+                                  <span class="meter-track"><span id="meter-${h.id}" class="meter-fill" style="--p:${(h.density / 100).toFixed(3)};background:${color}"></span></span>
+                                </td>
+                                <td class="num mono" id="density-${h.id}" style="color:var(--ink);font-weight:600;">${h.density}%</td>
+                                <td class="num mono">${net >= 0 ? `+${net}` : net}/hr</td>
+                                <td class="num mono">${h.dwell}m</td>
+                                <td>
+                                  <span class="status-inline" id="status-${h.id}" style="color:${color}">
+                                    <span class="status-dot" style="background:${color}"></span>${lbl}
+                                  </span>
+                                </td>
+                              </tr>
+                            `;
+                          })
+                          .join('')
+                      : `<tr><td colspan="6" style="padding:20px;color:var(--ink-3);">No stations match “${esc(state.hubQuery)}”.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
+          </section>
 
-            <section class="panel stagger" style="--i:3">
-              <div class="panel-head">
-                <h2 class="panel-title">Shift handover log</h2>
-                <button type="button" class="link-btn" data-nav="analytics">Full log →</button>
-              </div>
-              <div>
-                ${state.shiftLog
-                  .slice(0, 5)
-                  .map(
-                    (l) => `
-                      <div class="log-row">
-                        <span class="log-action">${esc(l.action)}</span>
-                        <div>
-                          <div class="log-target">${esc(l.target)}</div>
-                          <div class="log-detail">${esc(l.detail)}</div>
-                        </div>
-                        <span class="log-time">${esc(formatLogTime(l.created_at))} IST</span>
+          <section class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Recent Shift Activity</h2>
+              <button type="button" class="link-btn" data-nav="analytics">View all logs</button>
+            </div>
+            <div>
+              ${state.shiftLog
+                .slice(0, 4)
+                .map(
+                  (l) => `
+                    <div class="list-row log-row">
+                      <span class="list-tag" style="color:var(--accent);white-space:nowrap;">${esc(l.action)}</span>
+                      <div>
+                        <div class="list-title">${esc(l.target)}</div>
+                        <div class="list-sub">${esc(l.detail)}</div>
                       </div>
-                    `
-                  )
-                  .join('')}
-              </div>
-            </section>
-          </div>
+                      <span class="list-time">${esc(formatLogTime(l.created_at))} IST</span>
+                    </div>
+                  `
+                )
+                .join('')}
+            </div>
+          </section>
+        </div>
 
-          <div style="display:flex;flex-direction:column;gap:20px;">
-            <section class="panel stagger" style="--i:3">
-              <div class="panel-head">
-                <h2 class="panel-title">Corridor snapshot</h2>
-                <span class="panel-meta">HOOGHLY AXIS</span>
-              </div>
-              <div class="map-stage" style="border-radius:0 0 4px 4px;">
-                ${renderCorridorSVG({ interactive: false })}
-              </div>
-            </section>
+        <div class="stack-16">
+          <section class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Hooghly Corridor</h2>
+              <button type="button" class="link-btn" data-nav="map">Interactive view</button>
+            </div>
+            <div class="map-stage">
+              ${renderCorridorSVG({ interactive: false })}
+            </div>
+          </section>
 
-            <section class="panel stagger" style="--i:4">
-              <div class="panel-head">
-                <h2 class="panel-title">Active advisories</h2>
-                <button type="button" class="link-btn" data-nav="alerts">Manage alerts →</button>
-              </div>
-              <div>
-                ${shownAlerts
-                  .map(
-                    (a) => `
-                      <div class="alert-row ${a.read ? 'is-read' : ''}" style="grid-template-columns:68px minmax(0,1fr) auto;">
-                        <span class="alert-sev" style="color:${severityColor(a.type)}">${esc(a.type)}</span>
-                        <div>
-                          <div class="alert-msg">${esc(a.message)}</div>
-                          <div class="alert-detail">${esc(a.location)}</div>
-                        </div>
-                        <span class="alert-ago">${esc(a.ago)}</span>
+          <section class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Priority Incidents</h2>
+              <button type="button" class="link-btn" data-nav="alerts">Manage (${unreadCount})</button>
+            </div>
+            <div>
+              ${shownAlerts
+                .map(
+                  (a) => `
+                    <div class="list-row ${a.read ? 'is-read' : ''}">
+                      <span class="list-tag" style="color:${severityToken(a.type)}">${esc(a.type)}</span>
+                      <div>
+                        <div class="list-title">${esc(a.message)}</div>
+                        <div class="list-sub">${esc(a.location)}</div>
                       </div>
-                    `
-                  )
-                  .join('')}
-              </div>
-            </section>
-          </div>
+                      <span class="list-time">${esc(a.ago)}</span>
+                    </div>
+                  `
+                )
+                .join('')}
+            </div>
+          </section>
         </div>
       </div>
     </div>
@@ -578,33 +587,32 @@ function renderLiveMap() {
   const sealdah = getHub(1);
   const nowVal = sealdah ? sealdah.density : 92;
   const points = [
-    { label: 'Now', offset: 0, level: nowVal },
-    { label: '+15m', offset: 15, level: 93 },
-    { label: '+30m', offset: 30, level: 88 },
-    { label: '+60m', offset: 60, level: 70 }
+    { label: 'Now', level: nowVal },
+    { label: '+15m', level: 93 },
+    { label: '+30m', level: 88 },
+    { label: '+60m', level: 70 }
   ];
   const activePoint = points[state.forecastIndex] || points[0];
 
   return `
     <div class="view">
-      <div class="page-head stagger" style="--i:0">
+      <div class="page-head">
         <div>
-          <div class="eyebrow">Real-time topology & dispatch</div>
-          <h1 class="page-title">Corridor flow map</h1>
-          <p class="page-sub">Select a hub to calibrate occupancy manually, activate crowd diversion orders, or jump to routing.</p>
+          <h1 class="page-title">Corridor Map &amp; Dispatch</h1>
+          <p class="page-sub">Select a station marker to calibrate occupancy, activate diversion orders, or inspect forecast data.</p>
         </div>
-        <div class="panel-meta">Sealdah +60m window · <span id="forecast-val" style="color:${densityColor(activePoint.level)};font-weight:500">${activePoint.level}%</span></div>
+        <div class="panel-meta">Sealdah window: <strong id="forecast-val" style="color:${densityToken(activePoint.level)}">${activePoint.level}%</strong></div>
       </div>
 
       ${renderActiveDiversionBanner()}
 
       <div class="grid-map">
-        <section class="panel stagger" style="--i:1;overflow:hidden;">
+        <section class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">Kolkata transit corridors</h2>
-            <span class="panel-meta">${state.simulationEnabled ? 'LIVE STREAM · 3S INTERVAL' : 'MANUAL HOLD ACTIVE'}</span>
+            <h2 class="panel-title">Schematic Transit Topology</h2>
+            <span class="panel-meta">${state.simulationEnabled ? 'Auto-update: 3s' : 'Manual hold active'}</span>
           </div>
-          <div class="map-stage" style="border-radius:0;">
+          <div class="map-stage">
             ${renderCorridorSVG({ interactive: true })}
           </div>
           <div class="scrub-bar" role="tablist" aria-label="Sealdah forecast horizon">
@@ -621,52 +629,54 @@ function renderLiveMap() {
           </div>
         </section>
 
-        <aside style="display:flex;flex-direction:column;gap:20px;">
-          <section class="panel stagger" style="--i:2">
+        <aside class="stack-16">
+          <section class="panel">
             <div class="panel-head">
-              <h2 class="panel-title" id="inspector-name">${selected ? esc(selected.name) : 'Hub'}</h2>
-              <span class="panel-meta" id="inspector-coords">${selected ? `${selected.lat.toFixed(3)}°N, ${selected.lng.toFixed(3)}°E` : ''}</span>
+              <h2 class="panel-title" id="inspector-name">${selected ? `${esc(HUB_CODES[selected.id] || 'HUB')} · ${esc(selected.name)}` : 'Station'}</h2>
+              <span class="panel-meta">${selected ? `${selected.lat.toFixed(3)}°N, ${selected.lng.toFixed(3)}°E` : ''}</span>
             </div>
             ${
               selected
                 ? `
               <div class="panel-body">
-                <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px;">
-                  <span style="font-family:var(--font-display);font-size:44px;font-weight:600;letter-spacing:-0.04em;line-height:1;" id="inspector-density">${selected.density}%</span>
-                  <span class="density-lbl" id="inspector-label" style="color:${densityColor(selected.density)}">${densityLabel(selected.density)}</span>
+                <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px;">
+                  <span style="font-size:34px;font-weight:600;letter-spacing:-0.03em;line-height:1;" class="mono" id="inspector-density">${selected.density}%</span>
+                  <span class="status-inline" id="inspector-status" style="color:${densityToken(selected.density)}">
+                    <span class="status-dot" style="background:${densityToken(selected.density)}"></span>${densityLabel(selected.density)}
+                  </span>
                 </div>
-                <div class="meter-track" style="margin-bottom:14px;">
-                  <div id="inspector-meter" class="meter-fill" style="--p:${(selected.density / 100).toFixed(3)};background:${densityColor(selected.density)}"></div>
+                <div class="meter-track" style="margin-bottom:12px;">
+                  <div id="inspector-meter" class="meter-fill" style="--p:${(selected.density / 100).toFixed(3)};background:${densityToken(selected.density)}"></div>
                 </div>
-                <p style="margin:0 0 14px;font-size:12.5px;color:var(--ink-2);line-height:1.45;">${esc(recommendedAction(selected.density))}</p>
+                <p style="margin:0 0 12px;font-size:12.5px;color:var(--ink-2);">${esc(recommendedAction(selected.density))}</p>
 
-                <div class="kv-list" style="margin-bottom:16px;">
+                <div class="kv-list" style="margin-bottom:14px;">
                   <div class="kv-row"><span class="kv-k">Hourly inflow</span><span class="kv-v">${formatNumber(selected.inflow)} / hr</span></div>
                   <div class="kv-row"><span class="kv-k">Hourly outflow</span><span class="kv-v">${formatNumber(selected.outflow)} / hr</span></div>
                   <div class="kv-row"><span class="kv-k">Average dwell</span><span class="kv-v">${selected.dwell} min</span></div>
-                  <div class="kv-row"><span class="kv-k">Diversion status</span><span class="kv-v" style="color:${activeDiv ? 'var(--accent)' : 'var(--ink-3)'}">${activeDiv ? 'ACTIVE' : 'Clear'}</span></div>
+                  <div class="kv-row"><span class="kv-k">Diversion order</span><span class="kv-v" style="color:${activeDiv ? 'var(--sig-crit)' : 'var(--ink-3)'}">${activeDiv ? 'ACTIVE' : 'None'}</span></div>
                 </div>
 
-                <form id="override-form" style="padding-top:14px;border-top:1px solid var(--line-soft);display:flex;flex-direction:column;gap:10px;">
+                <form id="override-form" style="padding-top:12px;border-top:1px solid var(--line-soft);display:flex;flex-direction:column;gap:9px;">
                   <div style="display:flex;align-items:center;justify-content:space-between;">
-                    <label for="override-range" class="field-label" style="margin:0;">Manual density override</label>
-                    <span class="mono" id="override-val" style="font-size:12px;color:var(--accent);">${selected.density}%</span>
+                    <label for="override-range" class="field-label" style="margin:0;">Manual occupancy override</label>
+                    <span class="mono" id="override-val" style="font-size:12px;font-weight:600;color:var(--accent);">${selected.density}%</span>
                   </div>
                   <input id="override-range" type="range" min="0" max="100" value="${selected.density}" class="range-ctrl" />
-                  <input id="override-reason" type="text" class="input-ctrl" placeholder="Reason (e.g. Gate 2 surge check)" maxlength="120" />
+                  <input id="override-reason" type="text" class="input-ctrl" placeholder="Log reason (e.g. Gate 2 surge check)" maxlength="120" />
                   <div class="action-row">
-                    <button type="submit" class="btn btn-ivory btn-sm">Apply override</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Apply Override</button>
                     ${
                       activeDiv
-                        ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-clear-diversion="${activeDiv.id}">Clear diversion</button>`
-                        : `<button type="button" class="btn btn-amber-ghost btn-sm" id="activate-diversion-btn">Activate diversion</button>`
+                        ? `<button type="button" class="btn btn-danger btn-sm" data-clear-diversion="${activeDiv.id}">Clear Diversion</button>`
+                        : `<button type="button" class="btn btn-warn btn-sm" id="activate-diversion-btn">Issue Diversion</button>`
                     }
                   </div>
                 </form>
 
-                <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line-soft);display:flex;gap:8px;flex-wrap:wrap;">
-                  ${selected.id === 3 ? `<button type="button" class="btn btn-ghost btn-sm" data-nav="hub">Edit platforms</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-nav="routes">Find bypass route</button>`}
-                  <button type="button" class="btn btn-ghost btn-sm" data-forecast-hub="${esc(selected.name)}">Forecast curve</button>
+                <div class="action-row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line-soft);">
+                  ${selected.id === 3 ? `<button type="button" class="btn btn-secondary btn-sm" data-nav="hub">Howrah Platforms</button>` : `<button type="button" class="btn btn-secondary btn-sm" data-nav="routes">Plan Bypass Route</button>`}
+                  <button type="button" class="btn btn-secondary btn-sm" data-forecast-hub="${esc(selected.name)}">View Forecast</button>
                 </div>
               </div>
             `
@@ -674,24 +684,26 @@ function renderLiveMap() {
             }
           </section>
 
-          <section class="panel stagger" style="--i:3">
+          <section class="panel">
             <div class="panel-head">
-              <h2 class="panel-title">All stations</h2>
-              <span class="panel-meta">${state.hubs.length} HUBS</span>
+              <h2 class="panel-title">All Stations</h2>
+              <span class="panel-meta">${state.hubs.length} hubs</span>
             </div>
-            <div>
-              ${state.hubs
-                .map(
-                  (h) => `
-                    <button type="button" class="ledger-row" data-select-hub="${h.id}" style="grid-template-columns:minmax(0,1fr) 56px 52px;padding:10px 18px;${h.id === state.selectedHubId ? 'background:rgba(226,168,61,0.06);' : ''}">
-                      <span class="hub-name" style="font-size:13px;">${esc(h.name)}</span>
-                      <span class="meter-track"><span id="meter-${h.id}" class="meter-fill" style="--p:${(h.density / 100).toFixed(3)};background:${densityColor(h.density)}"></span></span>
-                      <span id="density-${h.id}" class="density-num">${h.density}%</span>
-                    </button>
-                  `
-                )
-                .join('')}
-            </div>
+            <table class="data-table">
+              <tbody>
+                ${state.hubs
+                  .map(
+                    (h) => `
+                      <tr class="clickable ${h.id === state.selectedHubId ? 'selected-row' : ''}" data-select-hub="${h.id}">
+                        <td><span class="hub-cell"><span class="hub-code">${esc(HUB_CODES[h.id])}</span>${esc(h.name)}</span></td>
+                        <td style="width:68px;"><span class="meter-track" style="min-width:56px;"><span id="meter-${h.id}" class="meter-fill" style="--p:${(h.density / 100).toFixed(3)};background:${densityToken(h.density)}"></span></span></td>
+                        <td class="num mono" id="density-${h.id}" style="font-weight:600;color:var(--ink);">${h.density}%</td>
+                      </tr>
+                    `
+                  )
+                  .join('')}
+              </tbody>
+            </table>
           </section>
         </aside>
       </div>
@@ -699,7 +711,7 @@ function renderLiveMap() {
   `;
 }
 
-function buildLineChartSVG(points, opts = {}) {
+function buildEngineeringChartSVG(points, opts = {}) {
   const W = opts.width || 680;
   const H = opts.height || 260;
   const padL = 44;
@@ -710,12 +722,13 @@ function buildLineChartSVG(points, opts = {}) {
   const plotH = H - padT - padB;
   const minV = opts.min ?? 10;
   const maxV = opts.max ?? 100;
+  const yFor = (v) => padT + (1 - (v - minV) / (maxV - minV)) * plotH;
 
-  const coords = points.map((p, i) => {
-    const x = padL + (points.length > 1 ? (i / (points.length - 1)) * plotW : plotW / 2);
-    const y = padT + (1 - (p.value - minV) / (maxV - minV)) * plotH;
-    return { ...p, x, y };
-  });
+  const coords = points.map((p, i) => ({
+    ...p,
+    x: padL + (points.length > 1 ? (i / (points.length - 1)) * plotW : plotW / 2),
+    y: yFor(p.value)
+  }));
 
   const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
   const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
@@ -723,43 +736,49 @@ function buildLineChartSVG(points, opts = {}) {
   const gridLines = [25, 50, 75, 100]
     .filter((v) => v >= minV && v <= maxV)
     .map((v) => {
-      const y = padT + (1 - (v - minV) / (maxV - minV)) * plotH;
+      const y = yFor(v);
       return `
-        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#20252c" stroke-width="1" />
-        <text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#697077" font-family="IBM Plex Mono, monospace" font-size="10">${v}%</text>
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--line)" stroke-width="1" />
+        <text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--ink-3)" font-family="IBM Plex Mono, monospace" font-size="10">${v}%</text>
       `;
     })
     .join('');
 
+  const refLines = opts.thresholds
+    ? `
+      <line x1="${padL}" y1="${yFor(90).toFixed(1)}" x2="${W - padR}" y2="${yFor(90).toFixed(1)}" stroke="var(--sig-crit)" stroke-width="1" stroke-dasharray="4 3" opacity="0.65" />
+      <text x="${W - padR}" y="${(yFor(90) - 5).toFixed(1)}" text-anchor="end" fill="var(--sig-crit)" font-family="IBM Plex Mono, monospace" font-size="9.5">90% CRIT</text>
+    `
+    : '';
+
   const xLabels = coords
     .map(
-      (c) => `<text x="${c.x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#697077" font-family="IBM Plex Mono, monospace" font-size="10">${esc(c.label)}</text>`
+      (c) => `<text x="${c.x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="var(--ink-3)" font-family="IBM Plex Mono, monospace" font-size="10">${esc(c.label)}</text>`
     )
     .join('');
 
   const dots = coords
     .map(
       (c) => `
-        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="${densityColor(c.value)}" stroke="#0f1113" stroke-width="2" />
-        ${opts.showValues ? `<text x="${c.x.toFixed(1)}" y="${(c.y - 11).toFixed(1)}" text-anchor="middle" fill="#eeece6" font-family="IBM Plex Mono, monospace" font-size="10.5">${c.value}%</text>` : ''}
+        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="var(--surface)" stroke="${densityToken(c.value)}" stroke-width="2" />
+        ${opts.showValues ? `<text x="${c.x.toFixed(1)}" y="${(c.y - 10).toFixed(1)}" text-anchor="middle" fill="var(--ink)" font-family="IBM Plex Mono, monospace" font-size="10.5" font-weight="600">${c.value}%</text>` : ''}
       `
     )
     .join('');
 
-  const gradId = `areaGrad_${opts.id || 'main'}`;
-  const accent = opts.stroke || '#e2a83d';
-
+  const gradId = `chartGrad_${opts.id || 'main'}`;
   return `
-    <svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto;" role="img" aria-label="${esc(opts.ariaLabel || 'Crowd trend chart')}">
+    <svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto;" role="img" aria-label="${esc(opts.ariaLabel || 'Telemetry chart')}">
       <defs>
         <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${accent}" stop-opacity="0.28" />
-          <stop offset="100%" stop-color="${accent}" stop-opacity="0" />
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.18" />
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0" />
         </linearGradient>
       </defs>
       ${gridLines}
-      <path class="fade-area" d="${areaPath}" fill="url(#${gradId})" />
-      <path class="draw-line" style="--len:1100" d="${linePath}" fill="none" stroke="${accent}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />
+      ${refLines}
+      <path d="${areaPath}" fill="url(#${gradId})" />
+      <path d="${linePath}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
       ${dots}
       ${xLabels}
     </svg>
@@ -775,11 +794,10 @@ function renderPredictions() {
 
   return `
     <div class="view">
-      <div class="page-head stagger" style="--i:0">
+      <div class="page-head">
         <div>
-          <div class="eyebrow">Short-horizon model</div>
-          <h1 class="page-title">${esc(state.forecastHub)} surge forecast</h1>
-          <p class="page-sub">Switch between any transit hub to inspect projected saturation and recommended staffing actions for the next hour.</p>
+          <h1 class="page-title">60-Minute Load Forecast</h1>
+          <p class="page-sub">Short-horizon saturation projections and recommended operational responses per station.</p>
         </div>
         <select id="forecast-hub-select" class="select-ctrl" aria-label="Forecast station">
           ${state.hubs
@@ -790,46 +808,46 @@ function renderPredictions() {
         </select>
       </div>
 
-      <div class="kpi-strip stagger" style="--i:1;grid-template-columns:repeat(3,minmax(0,1fr));">
-        <div class="kpi-cell">
-          <span class="kpi-k">Current reading</span>
-          <span class="kpi-v">${pts[0].level}%</span>
-          <span class="kpi-sub" style="color:${densityColor(pts[0].level)}">${densityLabel(pts[0].level)}</span>
+      <section class="kpi-grid cols-3">
+        <div class="kpi-card">
+          <span class="kpi-label">Current Occupancy</span>
+          <span class="kpi-value">${pts[0].level}%</span>
+          <span class="kpi-foot"><span style="color:${densityToken(pts[0].level)};text-transform:capitalize;font-weight:500;">${densityLabel(pts[0].level)}</span><span class="mono">${esc(state.forecastHub)}</span></span>
         </div>
-        <div class="kpi-cell">
-          <span class="kpi-k">Peak window</span>
-          <span class="kpi-v">${peak}%</span>
-          <span class="kpi-sub">Highest projected load in 60 min</span>
+        <div class="kpi-card">
+          <span class="kpi-label">Projected Peak (60m)</span>
+          <span class="kpi-value" style="color:${densityToken(peak)}">${peak}%</span>
+          <span class="kpi-foot"><span>Threshold ceiling: 90%</span><span class="mono">${peak >= 90 ? 'BREACH' : 'OK'}</span></span>
         </div>
-        <div class="kpi-cell">
-          <span class="kpi-k">60-min outlook</span>
-          <span class="kpi-v">${delta >= 0 ? `+${delta}` : delta} pts</span>
-          <span class="kpi-sub">Projected ${finalVal}% by +60m</span>
+        <div class="kpi-card">
+          <span class="kpi-label">Net 60-Minute Change</span>
+          <span class="kpi-value">${delta >= 0 ? `+${delta}` : delta} pts</span>
+          <span class="kpi-foot"><span>Projected at +60m</span><span class="mono">${finalVal}%</span></span>
         </div>
-      </div>
+      </section>
 
-      <div class="grid-home">
-        <section class="panel stagger" style="--i:2">
+      <div class="grid-overview">
+        <section class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">Projected saturation curve</h2>
-            <span class="panel-meta">0 — 60 MIN</span>
+            <h2 class="panel-title">Saturation Curve</h2>
+            <span class="panel-meta">0–60 min horizon</span>
           </div>
           <div class="panel-body">
-            ${buildLineChartSVG(chartPoints, { id: 'forecast', showValues: true, ariaLabel: `${state.forecastHub} 60-minute surge forecast curve` })}
+            ${buildEngineeringChartSVG(chartPoints, { id: 'forecast', showValues: true, thresholds: true, ariaLabel: `${state.forecastHub} 60-minute forecast` })}
           </div>
         </section>
 
-        <section class="panel stagger" style="--i:3">
+        <section class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">Dispatch playbook</h2>
-            <span class="panel-meta">BY HORIZON</span>
+            <h2 class="panel-title">Response Schedule</h2>
+            <span class="panel-meta">By threshold band</span>
           </div>
           <table class="data-table">
             <thead>
               <tr>
                 <th>Window</th>
-                <th>Load</th>
-                <th>Recommended action</th>
+                <th class="num">Load</th>
+                <th>Recommended Action</th>
               </tr>
             </thead>
             <tbody>
@@ -837,9 +855,9 @@ function renderPredictions() {
                 .map(
                   (p) => `
                     <tr>
-                      <td class="strong mono">${esc(p.label)}</td>
-                      <td class="strong mono" style="color:${densityColor(p.level)}">${p.level}%</td>
-                      <td style="color:var(--ink-2);font-size:12.5px;">${esc(p.action)}</td>
+                      <td class="mono" style="color:var(--ink);font-weight:500;">${esc(p.label)}</td>
+                      <td class="num mono" style="color:${densityToken(p.level)};font-weight:600;">${p.level}%</td>
+                      <td style="font-size:12.5px;">${esc(p.action)}</td>
                     </tr>
                   `
                 )
@@ -853,32 +871,29 @@ function renderPredictions() {
 }
 
 function renderRoutes() {
-  const routes = state.routes.length
-    ? state.routes
-    : [];
+  const routes = state.routes;
   const selected = routes[state.selectedRouteIdx] || routes[0];
   const originShort = state.routeOrigin.replace(' Station', '').replace(' Junction', '');
   const destShort = state.routeDest.replace(' Station', '').replace(' Junction', '');
 
   const lanePaths = [
-    'M 52 108 C 190 42, 390 42, 568 108',
-    'M 52 108 C 210 108, 390 108, 568 108',
-    'M 52 108 C 190 174, 390 174, 568 108'
+    'M 56 96 C 200 32, 380 32, 544 96',
+    'M 56 96 L 544 96',
+    'M 56 96 C 200 160, 380 160, 544 96'
   ];
 
   return `
     <div class="view">
-      <div class="page-head stagger" style="--i:0">
+      <div class="page-head">
         <div>
-          <div class="eyebrow">Live congestion routing</div>
-          <h1 class="page-title">${esc(originShort)} → ${esc(destShort)}</h1>
-          <p class="page-sub">Choose any pair of hubs to calculate live congestion-weighted routes and broadcast diversion signage to the network queue.</p>
+          <h1 class="page-title">Corridor Route Planner</h1>
+          <p class="page-sub">Compare congestion-weighted paths between any two hubs and broadcast diversion notices.</p>
         </div>
         <div class="action-row">
           <select id="route-origin" class="select-ctrl" aria-label="Origin hub">
             ${state.hubs.map((h) => `<option value="${esc(h.name)}" ${h.name === state.routeOrigin ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}
           </select>
-          <button type="button" id="swap-route-btn" class="btn btn-ghost btn-sm" title="Swap origin and destination">⇄</button>
+          <button type="button" id="swap-route-btn" class="btn btn-secondary btn-sm" title="Swap origin and destination">⇄</button>
           <select id="route-dest" class="select-ctrl" aria-label="Destination hub">
             ${state.hubs.map((h) => `<option value="${esc(h.name)}" ${h.name === state.routeDest ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}
           </select>
@@ -888,37 +903,30 @@ function renderRoutes() {
       ${
         routes.length
           ? `
-        <section class="panel stagger" style="--i:1;margin-bottom:20px;">
-          <div class="panel-head" style="flex-wrap:wrap;">
-            <h2 class="panel-title">Live flow speed comparison</h2>
+        <section class="panel" style="margin-bottom:16px;">
+          <div class="panel-head">
+            <h2 class="panel-title">${esc(originShort)} → ${esc(destShort)} Schematic</h2>
             <div class="action-row">
-              <span class="panel-meta">SELECTED: ${esc(selected.name).toUpperCase()}</span>
-              <button type="button" id="broadcast-route-btn" class="btn btn-ivory btn-sm">Broadcast diversion</button>
+              <span class="panel-meta">Selected: ${esc(selected.name)}</span>
+              <button type="button" id="broadcast-route-btn" class="btn btn-primary btn-sm">Broadcast Diversion</button>
             </div>
           </div>
-          <div style="background:#101317;padding:8px 18px;">
-            <svg viewBox="0 0 620 206" style="display:block;width:100%;height:auto;" role="img" aria-label="Animated route corridor flow diagram">
+          <div class="map-stage" style="padding:10px 16px;">
+            <svg viewBox="0 0 600 192" style="display:block;width:100%;max-height:192px;height:auto;" role="img" aria-label="Route comparison diagram">
               ${routes
                 .map((r, i) => {
-                  const col = densityColor(r.density);
+                  const col = densityToken(r.density);
                   const active = i === state.selectedRouteIdx;
-                  const dur = `${(2.4 + (r.density / 100) * 5.2).toFixed(1)}s`;
                   const path = lanePaths[i] || lanePaths[1];
                   return `
-                    <path d="${path}" fill="none" stroke="${active ? col : '#262d35'}" stroke-width="${active ? 2.6 : 1.5}" opacity="${active ? 0.95 : 0.65}" />
-                    <circle r="${active ? 4 : 2.8}" fill="${col}">
-                      <animateMotion dur="${dur}" repeatCount="indefinite" path="${path}" />
-                    </circle>
-                    <circle r="${active ? 4 : 2.8}" fill="${col}" opacity="0.65">
-                      <animateMotion dur="${dur}" begin="-${(parseFloat(dur) / 2).toFixed(1)}s" repeatCount="indefinite" path="${path}" />
-                    </circle>
+                    <path d="${path}" fill="none" stroke="${active ? col : 'var(--map-line)'}" stroke-width="${active ? 2.6 : 1.4}" stroke-dasharray="${active ? 'none' : '4 4'}" opacity="${active ? 1 : 0.7}" />
                   `;
                 })
                 .join('')}
-              <circle cx="52" cy="108" r="7" fill="#e2a83d" stroke="#0f1113" stroke-width="2" />
-              <text x="52" y="132" text-anchor="middle" fill="#eeece6" font-family="DM Sans, sans-serif" font-size="11" font-weight="600">${esc(originShort)}</text>
-              <circle cx="568" cy="108" r="7" fill="#2ea06c" stroke="#0f1113" stroke-width="2" />
-              <text x="568" y="132" text-anchor="middle" fill="#eeece6" font-family="DM Sans, sans-serif" font-size="11" font-weight="600">${esc(destShort)}</text>
+              <circle cx="56" cy="96" r="7" fill="var(--brand)" stroke="var(--map-pin-stroke)" stroke-width="2" />
+              <text x="56" y="122" text-anchor="middle" fill="var(--ink)" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600">${esc(originShort)}</text>
+              <circle cx="544" cy="96" r="7" fill="var(--sig-low)" stroke="var(--map-pin-stroke)" stroke-width="2" />
+              <text x="544" y="122" text-anchor="middle" fill="var(--ink)" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600">${esc(destShort)}</text>
             </svg>
           </div>
         </section>
@@ -926,24 +934,22 @@ function renderRoutes() {
         <div class="grid-three">
           ${routes
             .map((r, i) => {
-              const col = densityColor(r.density);
+              const col = densityToken(r.density);
               return `
-                <button type="button" class="route-card stagger ${i === state.selectedRouteIdx ? 'selected' : ''}" style="--i:${i + 2}" data-route-idx="${i}">
+                <button type="button" class="route-card ${i === state.selectedRouteIdx ? 'selected' : ''}" data-route-idx="${i}">
                   <div class="route-head">
                     <span class="route-name">${esc(r.name)}</span>
-                    ${r.recommended ? `<span class="route-rec">Optimal</span>` : `<span class="mono" style="font-size:10.5px;color:var(--ink-3);text-transform:uppercase;">${densityLabel(r.density)}</span>`}
+                    ${r.recommended ? `<span class="route-badge">Recommended</span>` : `<span class="status-inline" style="color:${col};font-size:11px;">${densityLabel(r.density)}</span>`}
                   </div>
                   <div class="route-metrics">
                     <span class="route-time">${esc(r.duration)}</span>
                     <span class="route-dist">${esc(r.distance)}</span>
                   </div>
                   <div style="font-size:12px;color:var(--ink-2);">${esc(r.via || 'Active corridor')}</div>
-                  <div class="meter-track">
-                    <div class="meter-fill" style="--p:${(r.density / 100).toFixed(3)};background:${col}"></div>
-                  </div>
-                  <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:11px;color:var(--ink-2);">
-                    <span>Congestion load</span>
-                    <span style="color:${col}">${r.density}%</span>
+                  <span class="meter-track"><span class="meter-fill" style="--p:${(r.density / 100).toFixed(3)};background:${col}"></span></span>
+                  <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);">
+                    <span>Estimated load</span>
+                    <span class="mono" style="color:${col};font-weight:600;">${r.density}%</span>
                   </div>
                 </button>
               `;
@@ -951,7 +957,7 @@ function renderRoutes() {
             .join('')}
         </div>
       `
-          : `<div class="panel"><div class="panel-body" style="color:var(--ink-2);">Select two different transit hubs to compare active routes.</div></div>`
+          : `<div class="panel"><div class="panel-body" style="color:var(--ink-2);">Choose two different stations to calculate route options.</div></div>`
       }
     </div>
   `;
@@ -969,73 +975,74 @@ function renderHub() {
 
   return `
     <div class="view">
-      <div class="page-head stagger" style="--i:0">
+      <div class="page-head">
         <div>
-          <div class="eyebrow">West bank terminal</div>
-          <h1 class="page-title">Howrah Junction</h1>
-          <p class="page-sub">Click any platform row to update occupancy after a delayed arrival or raise a platform congestion advisory.</p>
+          <h1 class="page-title">Howrah Junction Platforms</h1>
+          <p class="page-sub">Select any platform row to adjust occupancy after delayed arrivals and optionally raise a congestion alert.</p>
         </div>
-        <span class="panel-meta">LIVE OCCUPANCY · <span id="hub-occupancy" style="color:${densityColor(howrah.density)}">${howrah.density}%</span></span>
+        <span class="panel-meta">Hub code: HWH</span>
       </div>
 
-      <div class="kpi-strip stagger" style="--i:1">
-        <div class="kpi-cell">
-          <span class="kpi-k">Hub occupancy</span>
-          <span class="kpi-v" id="hub-kpi-occ">${howrah.density}%</span>
-          <span class="kpi-sub" style="color:${densityColor(howrah.density)}">${densityLabel(howrah.density)}</span>
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Terminal Occupancy</span>
+          <span class="kpi-value" id="hub-kpi-occ" style="color:${densityToken(howrah.density)}">${howrah.density}%</span>
+          <span class="kpi-foot"><span style="color:${densityToken(howrah.density)};text-transform:capitalize;font-weight:500;">${densityLabel(howrah.density)}</span><span class="mono">HWH</span></span>
         </div>
-        <div class="kpi-cell">
-          <span class="kpi-k">Inflow / hr</span>
-          <span class="kpi-v">${formatNumber(howrah.inflow)}</span>
-          <span class="kpi-sub">Concourse turnstiles</span>
+        <div class="kpi-card">
+          <span class="kpi-label">Hourly Inflow</span>
+          <span class="kpi-value">${formatNumber(howrah.inflow)}</span>
+          <span class="kpi-foot"><span>Concourse turnstiles</span><span>/ hr</span></span>
         </div>
-        <div class="kpi-cell">
-          <span class="kpi-k">Outflow / hr</span>
-          <span class="kpi-v">${formatNumber(howrah.outflow)}</span>
-          <span class="kpi-sub">Avg platform ${avgPlatform}%</span>
+        <div class="kpi-card">
+          <span class="kpi-label">Hourly Outflow</span>
+          <span class="kpi-value">${formatNumber(howrah.outflow)}</span>
+          <span class="kpi-foot"><span>Avg platform</span><span class="mono">${avgPlatform}%</span></span>
         </div>
-        <div class="kpi-cell">
-          <span class="kpi-k">Average dwell</span>
-          <span class="kpi-v">${howrah.dwell} min</span>
-          <span class="kpi-sub">Latency ${s.latency} ms</span>
+        <div class="kpi-card">
+          <span class="kpi-label">Average Dwell</span>
+          <span class="kpi-value">${howrah.dwell} min</span>
+          <span class="kpi-foot"><span>Sensor latency</span><span class="mono">${s.latency} ms</span></span>
         </div>
-      </div>
+      </section>
 
-      <div class="grid-home">
-        <section class="panel stagger" style="--i:2">
+      <div class="grid-overview">
+        <section class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">Platform load distribution</h2>
-            <span class="panel-meta">CLICK ROW TO ADJUST</span>
+            <h2 class="panel-title">Platforms 01–08</h2>
+            <span class="panel-meta">Click row to edit</span>
           </div>
           <div>
             ${state.platforms
               .map((p) => {
-                const col = densityColor(p.load);
+                const col = densityToken(p.load);
                 const isEditing = state.editingPlatform === p.number;
                 return `
                   <button type="button" class="platform-row ${isEditing ? 'active' : ''}" data-edit-platform="${p.number}">
-                    <span class="platform-num">Platform ${String(p.number).padStart(2, '0')}</span>
+                    <span class="mono" style="font-weight:600;color:var(--ink);">Platform ${String(p.number).padStart(2, '0')}</span>
                     <span class="meter-track"><span class="meter-fill" style="--p:${(p.load / 100).toFixed(3)};background:${col}"></span></span>
-                    <span class="density-num">${p.load}%</span>
-                    <span class="density-lbl" style="color:${col}">${densityLabel(p.load)}</span>
+                    <span class="mono" style="text-align:right;font-weight:600;color:var(--ink);">${p.load}%</span>
+                    <span class="status-inline" style="color:${col};justify-content:flex-end;">
+                      <span class="status-dot" style="background:${col}"></span>${densityLabel(p.load)}
+                    </span>
                   </button>
                   ${
                     isEditing
                       ? `
                     <form class="platform-editor" data-save-platform="${p.number}">
                       <div style="display:flex;align-items:center;justify-content:space-between;">
-                        <span class="field-label" style="margin:0;">Adjust Platform ${String(p.number).padStart(2, '0')} occupancy</span>
-                        <span class="mono" id="plat-range-val" style="font-size:12px;color:var(--accent);">${p.load}%</span>
+                        <span class="field-label" style="margin:0;">Platform ${String(p.number).padStart(2, '0')} occupancy</span>
+                        <span class="mono" id="plat-range-val" style="font-size:12px;font-weight:600;color:var(--accent);">${p.load}%</span>
                       </div>
                       <input type="range" min="0" max="100" value="${p.load}" class="range-ctrl" id="plat-range-input" />
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                         <label class="check-inline">
                           <input type="checkbox" id="plat-notify" checked />
-                          <span>Raise alert automatically if ≥75%</span>
+                          <span>Create incident alert if ≥75%</span>
                         </label>
                         <div class="action-row">
-                          <button type="button" class="btn btn-ghost btn-sm" id="plat-cancel">Cancel</button>
-                          <button type="submit" class="btn btn-ivory btn-sm">Save load</button>
+                          <button type="button" class="btn btn-secondary btn-sm" id="plat-cancel">Cancel</button>
+                          <button type="submit" class="btn btn-primary btn-sm">Save Load</button>
                         </div>
                       </div>
                     </form>
@@ -1048,18 +1055,18 @@ function renderHub() {
           </div>
         </section>
 
-        <section class="panel stagger" style="--i:3">
+        <section class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">Sensor array</h2>
-            <span class="panel-meta" style="color:#2ea06c">${esc(s.status).toUpperCase()}</span>
+            <h2 class="panel-title">Hardware Telemetry</h2>
+            <span class="status-inline" style="color:var(--sig-low);"><span class="status-dot" style="background:var(--sig-low);"></span>${esc(s.status)}</span>
           </div>
           <div class="panel-body">
             <div class="kv-list">
-              <div class="kv-row"><span class="kv-k">Coverage</span><span class="kv-v">${s.coverage}%</span></div>
+              <div class="kv-row"><span class="kv-k">Spatial coverage</span><span class="kv-v">${s.coverage}%</span></div>
               <div class="kv-row"><span class="kv-k">Active nodes</span><span class="kv-v">${s.active_nodes} / ${s.total_nodes}</span></div>
-              <div class="kv-row"><span class="kv-k">Telemetry latency</span><span class="kv-v">${s.latency} ms</span></div>
-              <div class="kv-row"><span class="kv-k">Refresh cadence</span><span class="kv-v">${state.simulationEnabled ? '3.0 sec' : 'Paused'}</span></div>
-              <div class="kv-row"><span class="kv-k">Peak platform</span><span class="kv-v" style="color:${densityColor(peakPlatform.load)}">Platform ${String(peakPlatform.number).padStart(2, '0')} · ${peakPlatform.load}%</span></div>
+              <div class="kv-row"><span class="kv-k">Median latency</span><span class="kv-v">${s.latency} ms</span></div>
+              <div class="kv-row"><span class="kv-k">Refresh cadence</span><span class="kv-v">${state.simulationEnabled ? '3.0 sec' : 'Hold'}</span></div>
+              <div class="kv-row"><span class="kv-k">Peak platform</span><span class="kv-v" style="color:${densityToken(peakPlatform.load)}">P${String(peakPlatform.number).padStart(2, '0')} · ${peakPlatform.load}%</span></div>
             </div>
           </div>
         </section>
@@ -1085,133 +1092,100 @@ function renderLidar() {
     ]
   };
   const liveDensity = getHub(1)?.density ?? l.density;
+  const nodes = Array.from({ length: l.total_nodes || 18 }, (_, idx) => {
+    const id = `SDH-N${String(idx + 1).padStart(2, '0')}`;
+    const ms = (l.latency || 14) + ((idx * 3) % 7) - 3;
+    const zone = idx < 6 ? 'Concourse' : idx < 12 ? 'Platforms' : 'Gates';
+    return { id, ms, zone, online: idx < (l.active_nodes || 18) };
+  });
 
   return `
     <div class="view">
-      <div class="page-head stagger" style="--i:0">
+      <div class="page-head">
         <div>
-          <div class="eyebrow">Optical depth sweep</div>
-          <h1 class="page-title">LiDAR station scan</h1>
-          <p class="page-sub">Calibrated radial point-cloud sweep tracking concourse accumulation and gate throughput at Sealdah.</p>
+          <h1 class="page-title">Sealdah Sensor Grid</h1>
+          <p class="page-sub">Optical node health, coverage allocation, and zone throughput across Sealdah Station (SDH).</p>
         </div>
-        <span class="panel-meta">SEALDAH · <span id="lidar-live-text" style="color:${densityColor(liveDensity)}">${liveDensity}% LIVE</span></span>
+        <span class="panel-meta">Live zone load: <strong id="lidar-live-text" style="color:${densityToken(liveDensity)}">${liveDensity}%</strong></span>
       </div>
 
-      <div class="grid-home">
-        <section class="panel stagger" style="--i:1">
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Daily Optical Passes</span>
+          <span class="kpi-value">${esc(l.estimate)}</span>
+          <span class="kpi-foot"><span>Throughput rate</span><span class="mono">${esc(l.per_minute)}</span></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Active Nodes</span>
+          <span class="kpi-value">${l.active_nodes}/${l.total_nodes}</span>
+          <span class="kpi-foot"><span>Status</span><span style="color:var(--sig-low);font-weight:500;">Nominal</span></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Perimeter Coverage</span>
+          <span class="kpi-value">${l.coverage}%</span>
+          <span class="kpi-foot"><span>3 monitored zones</span><span class="mono">SDH</span></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Median Latency</span>
+          <span class="kpi-value">${l.latency} ms</span>
+          <span class="kpi-foot"><span>Packet loss</span><span class="mono">0.0%</span></span>
+        </div>
+      </section>
+
+      <div class="grid-overview">
+        <section class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">Radial sweep monitor</h2>
-            <span class="panel-meta">${l.active_nodes}/${l.total_nodes} NODES · ${l.latency}MS</span>
+            <h2 class="panel-title">Node Health Matrix</h2>
+            <span class="panel-meta">18 optical counters</span>
           </div>
-          <div style="background:#0d1013;padding:20px;display:flex;justify-content:center;">
-            <svg viewBox="0 0 420 420" style="width:100%;max-width:420px;height:auto;display:block;" role="img" aria-label="Calibrated sweeping LiDAR radar for Sealdah">
-              <defs>
-                <radialGradient id="radarCone" cx="0%" cy="50%" r="100%">
-                  <stop offset="0%" stop-color="#e2a83d" stop-opacity="0.34" />
-                  <stop offset="100%" stop-color="#e2a83d" stop-opacity="0.02" />
-                </radialGradient>
-              </defs>
-              <circle cx="210" cy="210" r="184" fill="#101419" stroke="#24292f" stroke-width="1" />
-              <circle cx="210" cy="210" r="138" fill="none" stroke="#1f252d" stroke-width="1" stroke-dasharray="3 5" />
-              <circle cx="210" cy="210" r="92" fill="none" stroke="#1f252d" stroke-width="1" />
-              <circle cx="210" cy="210" r="46" fill="none" stroke="#1f252d" stroke-width="1" />
-              <line x1="26" y1="210" x2="394" y2="210" stroke="#1d2229" stroke-width="1" />
-              <line x1="210" y1="26" x2="210" y2="394" stroke="#1d2229" stroke-width="1" />
-              <g class="lidar-sweep">
-                <path d="M 210 210 L 210 26 A 184 184 0 0 1 340 80 Z" fill="url(#radarCone)" />
-                <line x1="210" y1="210" x2="210" y2="26" stroke="#e2a83d" stroke-width="1.5" />
-              </g>
-              <circle class="blip-pulse" cx="256" cy="148" r="5" fill="#dc4a3d" />
-              <circle class="blip-pulse" cx="148" cy="166" r="4" fill="#df7230" style="animation-delay:0.8s" />
-              <circle class="blip-pulse" cx="284" cy="252" r="4" fill="#d9a12b" style="animation-delay:1.4s" />
-              <circle class="blip-pulse" cx="176" cy="284" r="3.5" fill="#2ea06c" style="animation-delay:0.4s" />
-              <circle cx="210" cy="210" r="4" fill="#eeece6" />
-              <text x="210" y="18" text-anchor="middle" fill="#697077" font-family="IBM Plex Mono, monospace" font-size="9.5" letter-spacing="0.12em">N · 000°</text>
-              <text x="210" y="410" text-anchor="middle" fill="#697077" font-family="IBM Plex Mono, monospace" font-size="9.5" letter-spacing="0.12em">SEALDAH</text>
-              <text x="14" y="213" text-anchor="start" fill="#697077" font-family="IBM Plex Mono, monospace" font-size="9">W</text>
-              <text x="406" y="213" text-anchor="end" fill="#697077" font-family="IBM Plex Mono, monospace" font-size="9">E</text>
-            </svg>
+          <div class="panel-body">
+            <div class="node-grid">
+              ${nodes
+                .map(
+                  (n) => `
+                    <div class="node-cell">
+                      <span class="node-id">${n.id}</span>
+                      <span style="font-size:11px;color:var(--ink-3);">${n.zone}</span>
+                      <span class="node-ms">${n.online ? `${n.ms} ms` : 'Offline'}</span>
+                    </div>
+                  `
+                )
+                .join('')}
+            </div>
           </div>
         </section>
 
-        <div style="display:flex;flex-direction:column;gap:20px;">
-          <section class="panel stagger" style="--i:2">
-            <div class="panel-head">
-              <h2 class="panel-title">Throughput estimate</h2>
-              <span class="panel-meta">${esc(l.per_minute)}</span>
-            </div>
-            <div class="panel-body">
-              <div style="font-family:var(--font-display);font-size:48px;font-weight:600;letter-spacing:-0.04em;line-height:1;">${esc(l.estimate)}</div>
-              <div style="color:var(--ink-2);font-size:13px;margin-top:6px;">Daily optical passes indexed inside coverage perimeter.</div>
-            </div>
-          </section>
-
-          <section class="panel stagger" style="--i:3">
-            <div class="panel-head">
-              <h2 class="panel-title">Zone breakdown</h2>
-              <span class="panel-meta">COVERAGE ${l.coverage}%</span>
-            </div>
-            <div class="panel-body">
-              <div class="kv-list">
-                ${l.zones.map((z) => `<div class="kv-row"><span class="kv-k">${esc(z.name)}</span><span class="kv-v">${esc(z.value)}</span></div>`).join('')}
-                <div class="kv-row"><span class="kv-k">Calibration status</span><span class="kv-v" style="color:#2ea06c">${esc(l.status)}</span></div>
-              </div>
-            </div>
-          </section>
-        </div>
+        <section class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Zone Volume Breakdown</h2>
+            <span class="panel-meta">Today</span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Zone</th>
+                <th class="num">Passes</th>
+                <th>State</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${l.zones
+                .map(
+                  (z) => `
+                    <tr>
+                      <td style="color:var(--ink);font-weight:500;">${esc(z.name)}</td>
+                      <td class="num mono">${esc(z.value)}</td>
+                      <td><span class="status-inline" style="color:var(--sig-low);"><span class="status-dot" style="background:var(--sig-low);"></span>Active</span></td>
+                    </tr>
+                  `
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </section>
       </div>
     </div>
   `;
-}
-
-function renderDonutSVG(distribution) {
-  const defaultBands = [
-    { name: 'Low', value: 17, color: '#2ea06c' },
-    { name: 'Moderate', value: 33, color: '#d9a12b' },
-    { name: 'High', value: 33, color: '#df7230' },
-    { name: 'Critical', value: 17, color: '#dc4a3d' }
-  ];
-  const bands = Array.isArray(distribution) && distribution.length ? distribution : defaultBands;
-  const r = 60;
-  const C = 2 * Math.PI * r;
-  const total = Math.max(1, bands.reduce((s, b) => s + Number(b.value || 0), 0));
-  let offset = 0;
-
-  const segs = bands
-    .map((b, i) => {
-      const val = Number(b.value || 0);
-      const frac = val / total;
-      const dash = frac * C;
-      const currentOffset = offset;
-      offset += dash;
-      if (val <= 0) return '';
-      return `<circle class="donut-seg" cx="84" cy="84" r="${r}" fill="none" stroke="${esc(b.color)}" stroke-width="16" style="--i:${i};--dash:${dash.toFixed(1)};--c:${C.toFixed(1)}" stroke-dashoffset="${(-currentOffset).toFixed(1)}" transform="rotate(-90 84 84)" />`;
-    })
-    .join('');
-
-  return {
-    svg: `
-      <svg viewBox="0 0 168 168" style="width:168px;height:168px;flex:0 0 168px;" role="img" aria-label="Network saturation band distribution">
-        <circle cx="84" cy="84" r="${r}" fill="none" stroke="#22272f" stroke-width="16" />
-        ${segs}
-        <text x="84" y="81" text-anchor="middle" fill="#eeece6" font-family="Bricolage Grotesque, sans-serif" font-size="26" font-weight="600">${state.hubs.length || 6}</text>
-        <text x="84" y="99" text-anchor="middle" fill="#697077" font-family="IBM Plex Mono, monospace" font-size="9.5" letter-spacing="0.08em">HUBS</text>
-      </svg>
-    `,
-    legend: bands
-      .map(
-        (b) => `
-          <div class="kv-row">
-            <span class="kv-k" style="display:flex;align-items:center;gap:8px;">
-              <span style="width:8px;height:8px;border-radius:50%;background:${esc(b.color)};display:inline-block;"></span>
-              ${esc(b.name)}
-            </span>
-            <span class="kv-v">${Number(b.value || 0)}%</span>
-          </div>
-        `
-      )
-      .join('')
-  };
 }
 
 function renderAnalytics() {
@@ -1219,10 +1193,10 @@ function renderAnalytics() {
     today: { footfall: 2400000, avg_density: 68, peak: 92, sensors_online: 98 },
     trend: [],
     distribution: [
-      { name: 'Low', value: 17, color: '#2ea06c' },
-      { name: 'Moderate', value: 33, color: '#d9a12b' },
-      { name: 'High', value: 33, color: '#df7230' },
-      { name: 'Critical', value: 17, color: '#dc4a3d' }
+      { name: 'Low', value: 17, color: '#15803d' },
+      { name: 'Moderate', value: 33, color: '#b45309' },
+      { name: 'High', value: 33, color: '#c2410c' },
+      { name: 'Critical', value: 17, color: '#b91c1c' }
     ]
   };
   const liveStats = computeStats();
@@ -1230,92 +1204,130 @@ function renderAnalytics() {
     label: new Date(t.ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) || `T-${i}`,
     value: t.value
   }));
-  const donut = renderDonutSVG(a.distribution);
+  const bandColors = {
+    Low: 'var(--sig-low)',
+    Moderate: 'var(--sig-mod)',
+    High: 'var(--sig-high)',
+    Critical: 'var(--sig-crit)'
+  };
+  const dist = Array.isArray(a.distribution) ? a.distribution : [];
 
   return `
     <div class="view">
-      <div class="page-head stagger" style="--i:0">
+      <div class="page-head">
         <div>
-          <div class="eyebrow">Daily telemetry & handover</div>
-          <h1 class="page-title">Network analytics</h1>
-          <p class="page-sub">Hourly load trajectory, band distribution, and full operator shift log ready for CSV export or print handover.</p>
+          <h1 class="page-title">Operational Reports</h1>
+          <p class="page-sub">Hourly load history, congestion band breakdown, and full shift activity log for handover.</p>
         </div>
-        <div class="action-row">
-          <button type="button" class="btn btn-ivory btn-sm" data-export-csv>Export CSV</button>
-          <button type="button" class="btn btn-ghost btn-sm" data-print-report>Print Report</button>
-        </div>
-      </div>
-
-      <div class="kpi-strip stagger" style="--i:1">
-        <div class="kpi-cell">
-          <span class="kpi-k">Daily footfall</span>
-          <span class="kpi-v">${formatCompact(a.today.footfall)}</span>
-          <span class="kpi-sub">Total gate passes</span>
-        </div>
-        <div class="kpi-cell">
-          <span class="kpi-k">Live average</span>
-          <span class="kpi-v">${liveStats.avg || a.today.avg_density}%</span>
-          <span class="kpi-sub">All active hubs</span>
-        </div>
-        <div class="kpi-cell">
-          <span class="kpi-k">Peak recorded</span>
-          <span class="kpi-v" style="color:${densityColor(Math.max(a.today.peak, liveStats.peak))}">${Math.max(a.today.peak, liveStats.peak)}%</span>
-          <span class="kpi-sub">Highest hub reading</span>
-        </div>
-        <div class="kpi-cell">
-          <span class="kpi-k">Sensors online</span>
-          <span class="kpi-v">${a.today.sensors_online}%</span>
-          <span class="kpi-sub">Nominal uptime</span>
+        <div class="action-row no-print">
+          <button type="button" class="btn btn-primary btn-sm" data-export-csv>Export CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-print-report>Print Report</button>
         </div>
       </div>
 
-      <div class="grid-home" style="margin-bottom:20px;">
-        <section class="panel stagger" style="--i:2">
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Daily Footfall</span>
+          <span class="kpi-value">${formatCompact(a.today.footfall)}</span>
+          <span class="kpi-foot"><span>Total gate passes</span><span>6 hubs</span></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Live Average Load</span>
+          <span class="kpi-value">${liveStats.avg || a.today.avg_density}%</span>
+          <span class="kpi-foot"><span>Current snapshot</span><span class="mono">${liveStats.inflow > 0 ? `${formatNumber(liveStats.inflow)}/hr` : '—'}</span></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Recorded Peak</span>
+          <span class="kpi-value" style="color:${densityToken(Math.max(a.today.peak, liveStats.peak))}">${Math.max(a.today.peak, liveStats.peak)}%</span>
+          <span class="kpi-foot"><span>Highest observed</span><span class="mono">${esc(liveStats.peakName)}</span></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Sensor Uptime</span>
+          <span class="kpi-value">${a.today.sensors_online}%</span>
+          <span class="kpi-foot"><span>108 total counters</span><span>Nominal</span></span>
+        </div>
+      </section>
+
+      <div class="grid-overview" style="margin-bottom:16px;">
+        <section class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">Hourly saturation trend</h2>
-            <span class="panel-meta">AVG DENSITY %</span>
+            <h2 class="panel-title">Hourly Average Density</h2>
+            <span class="panel-meta">Last 9 hours</span>
           </div>
           <div class="panel-body">
-            ${trendPoints.length ? buildLineChartSVG(trendPoints, { id: 'analytics', stroke: '#e2a83d', min: 20, max: 100, ariaLabel: 'Hourly average density trend' }) : '<div class="panel-meta">No trend data available.</div>'}
+            ${trendPoints.length ? buildEngineeringChartSVG(trendPoints, { id: 'analytics', min: 20, max: 100, thresholds: true, ariaLabel: 'Hourly average density trend' }) : '<p style="color:var(--ink-3);margin:0;">No trend data available.</p>'}
           </div>
         </section>
 
-        <section class="panel stagger" style="--i:3">
+        <section class="panel">
           <div class="panel-head">
-            <h2 class="panel-title">Band distribution</h2>
-            <span class="panel-meta">CURRENT SNAPSHOT</span>
+            <h2 class="panel-title">Congestion Band Share</h2>
+            <span class="panel-meta">${state.hubs.length || 6} stations</span>
           </div>
-          <div class="panel-body" style="display:flex;align-items:center;gap:24px;flex-wrap:wrap;">
-            ${donut.svg}
-            <div class="kv-list" style="flex:1;min-width:140px;">${donut.legend}</div>
+          <div class="panel-body">
+            <div style="display:flex;height:14px;border-radius:3px;overflow:hidden;margin-bottom:16px;background:var(--track);">
+              ${dist
+                .map((b) =>
+                  Number(b.value) > 0
+                    ? `<div style="width:${Number(b.value)}%;background:${bandColors[b.name] || esc(b.color)};" title="${esc(b.name)}: ${Number(b.value)}%"></div>`
+                    : ''
+                )
+                .join('')}
+            </div>
+            <div class="kv-list">
+              ${dist
+                .map(
+                  (b) => `
+                    <div class="kv-row">
+                      <span class="status-inline" style="color:var(--ink-2);">
+                        <span class="status-dot" style="background:${bandColors[b.name] || esc(b.color)}"></span>${esc(b.name)}
+                      </span>
+                      <span class="kv-v">${Number(b.value || 0)}%</span>
+                    </div>
+                  `
+                )
+                .join('')}
+            </div>
           </div>
         </section>
       </div>
 
-      <section class="panel stagger" style="--i:4">
+      <section class="panel">
         <div class="panel-head">
-          <h2 class="panel-title">Shift activity audit log</h2>
-          <span class="panel-meta">${state.shiftLog.length} ENTRIES</span>
+          <h2 class="panel-title">Shift Activity Log</h2>
+          <span class="panel-meta">${state.shiftLog.length} entries</span>
         </div>
-        <div>
-          ${
-            state.shiftLog.length
-              ? state.shiftLog
-                  .map(
-                    (l) => `
-                      <div class="log-row">
-                        <span class="log-action">${esc(l.action)}</span>
-                        <div>
-                          <div class="log-target">${esc(l.target)} <span class="mono" style="font-size:10.5px;color:var(--ink-3);font-weight:400;margin-left:6px;">${esc(l.actor)}</span></div>
-                          <div class="log-detail">${esc(l.detail)}</div>
-                        </div>
-                        <span class="log-time">${esc(formatLogTime(l.created_at))} IST</span>
-                      </div>
-                    `
-                  )
-                  .join('')
-              : `<div class="panel-body" style="color:var(--ink-2);">No shift entries recorded yet.</div>`
-          }
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Time (IST)</th>
+                <th>Action</th>
+                <th>Target</th>
+                <th>Detail</th>
+                <th>Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                state.shiftLog.length
+                  ? state.shiftLog
+                      .map(
+                        (l) => `
+                          <tr>
+                            <td class="mono" style="white-space:nowrap;">${esc(formatLogTime(l.created_at))}</td>
+                            <td class="mono" style="font-size:11.5px;color:var(--accent);white-space:nowrap;">${esc(l.action)}</td>
+                            <td style="color:var(--ink);font-weight:500;white-space:nowrap;">${esc(l.target)}</td>
+                            <td>${esc(l.detail)}</td>
+                            <td style="color:var(--ink-3);white-space:nowrap;">${esc(l.actor)}</td>
+                          </tr>
+                        `
+                      )
+                      .join('')
+                  : `<tr><td colspan="5" style="padding:18px;color:var(--ink-3);">No shift entries recorded yet.</td></tr>`
+              }
+            </tbody>
+          </table>
         </div>
       </section>
     </div>
@@ -1343,27 +1355,26 @@ function renderAlerts() {
 
   return `
     <div class="view">
-      <div class="page-head stagger" style="--i:0">
+      <div class="page-head">
         <div>
-          <div class="eyebrow">Dispatch queue</div>
-          <h1 class="page-title">Network alerts</h1>
-          <p class="page-sub">Log field incidents, triage threshold breaches, and sync acknowledgement status across every open operator console.</p>
+          <h1 class="page-title">Incident Dispatch Queue</h1>
+          <p class="page-sub">Log field incidents, triage congestion breaches, and acknowledge active alerts across connected desks.</p>
         </div>
-        <div class="action-row">
-          <button type="button" class="btn ${state.alertFormOpen ? 'btn-ghost' : 'btn-ivory'} btn-sm" id="toggle-alert-form">
-            ${state.alertFormOpen ? 'Close form' : 'Log incident'}
+        <div class="action-row no-print">
+          <button type="button" class="btn ${state.alertFormOpen ? 'btn-secondary' : 'btn-primary'} btn-sm" id="toggle-alert-form">
+            ${state.alertFormOpen ? 'Close Form' : 'Log Incident'}
           </button>
-          ${unreadCount > 0 ? `<button type="button" class="btn btn-ghost btn-sm" id="mark-all-read">Mark all read</button>` : ''}
+          ${unreadCount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" id="mark-all-read">Mark All Read</button>` : ''}
         </div>
       </div>
 
       ${
         state.alertFormOpen
           ? `
-        <section class="panel stagger" style="--i:0;margin-bottom:20px;">
+        <section class="panel" style="margin-bottom:16px;">
           <div class="panel-head">
-            <h2 class="panel-title">New field incident</h2>
-            <span class="panel-meta">PERSISTED & BROADCAST LIVE</span>
+            <h2 class="panel-title">New Incident Report</h2>
+            <span class="panel-meta">Synced live to all consoles</span>
           </div>
           <form id="new-alert-form" class="panel-body form-grid">
             <div>
@@ -1376,57 +1387,57 @@ function renderAlerts() {
               </select>
             </div>
             <div>
-              <label for="alert-message" class="field-label">Headline</label>
-              <input id="alert-message" type="text" class="input-ctrl" placeholder="e.g. Gate 3 turnstile stalled" maxlength="140" required />
+              <label for="alert-message" class="field-label">Summary</label>
+              <input id="alert-message" type="text" class="input-ctrl" placeholder="e.g. Gate 3 turnstile fault" maxlength="140" required />
             </div>
             <div>
-              <label for="alert-location" class="field-label">Hub / Detail</label>
+              <label for="alert-location" class="field-label">Station / Detail</label>
               <input id="alert-location" type="text" class="input-ctrl" placeholder="e.g. Howrah Station east concourse" maxlength="160" required />
             </div>
-            <button type="submit" class="btn btn-ivory" style="height:34px;">Publish</button>
+            <button type="submit" class="btn btn-primary">Publish</button>
           </form>
         </section>
       `
           : ''
       }
 
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap;" class="no-print">
-        <div class="tab-group" role="tablist" aria-label="Filter alerts">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap;" class="no-print">
+        <div class="tab-group" role="tablist" aria-label="Filter incidents">
           <button type="button" class="tab-btn ${state.alertFilter === 'all' ? 'active' : ''}" data-alert-filter="all" role="tab" aria-selected="${state.alertFilter === 'all'}">All (${state.alerts.length})</button>
           <button type="button" class="tab-btn ${state.alertFilter === 'unread' ? 'active' : ''}" data-alert-filter="unread" role="tab" aria-selected="${state.alertFilter === 'unread'}">Unread (${unreadCount})</button>
           <button type="button" class="tab-btn ${state.alertFilter === 'critical' ? 'active' : ''}" data-alert-filter="critical" role="tab" aria-selected="${state.alertFilter === 'critical'}">Critical (${critCount})</button>
         </div>
-        <input type="search" id="alert-search" class="input-ctrl compact" placeholder="Search alerts… (/)" value="${esc(state.alertQuery)}" aria-label="Search alerts" />
+        <input type="search" id="alert-search" class="input-ctrl compact" placeholder="Search incidents… (/)" value="${esc(state.alertQuery)}" aria-label="Search incidents" />
       </div>
 
-      <section class="panel stagger" style="--i:1">
+      <section class="panel">
         ${
           list.length
             ? list
                 .map(
                   (a) => `
-                    <div class="alert-row ${a.read ? 'is-read' : ''}">
-                      <span class="alert-sev" style="color:${severityColor(a.type)}">${esc(a.type)}</span>
+                    <div class="list-row ${a.read ? 'is-read' : ''}">
+                      <span class="list-tag" style="color:${severityToken(a.type)}">${esc(a.type)}</span>
                       <div>
-                        <div class="alert-msg">${esc(a.message)}</div>
-                        <div class="alert-detail">${esc(a.location)}</div>
+                        <div class="list-title">${esc(a.message)}</div>
+                        <div class="list-sub">${esc(a.location)}</div>
                       </div>
-                      <div class="alert-side">
-                        <span class="alert-ago">${esc(a.ago)}</span>
-                        <div class="action-row" style="gap:10px;">
+                      <div class="list-side">
+                        <span class="list-time">${esc(a.ago)}</span>
+                        <div class="action-row no-print" style="gap:10px;">
                           ${
                             a.read
-                              ? `<button type="button" class="link-btn" data-reopen-alert="${a.id}" style="color:var(--ink-2);">Reopen</button>`
+                              ? `<button type="button" class="link-btn link-muted" data-reopen-alert="${a.id}">Reopen</button>`
                               : `<button type="button" class="link-btn" data-mark-read="${a.id}">Mark read</button>`
                           }
-                          <button type="button" class="link-btn" data-delete-alert="${a.id}" style="color:#f08a80;">Remove</button>
+                          <button type="button" class="link-btn link-danger" data-delete-alert="${a.id}">Remove</button>
                         </div>
                       </div>
                     </div>
                   `
                 )
                 .join('')
-            : `<div class="panel-body" style="color:var(--ink-2);">No matching alerts in this view.</div>`
+            : `<div class="panel-body" style="color:var(--ink-3);">No matching incidents found.</div>`
         }
       </section>
     </div>
@@ -1436,42 +1447,75 @@ function renderAlerts() {
 function renderAbout() {
   return `
     <div class="view">
-      <section class="hero" style="height:clamp(280px,38vw,380px);">
-        <img class="hero-photo" src="/assets/hero.jpg" alt="Aerial night view of illuminated Kolkata transit skyline" />
-        <div class="hero-scrim"></div>
-        <div class="hero-inner">
-          <div class="hero-copy">
-            <div class="eyebrow">Field architecture</div>
-            <h1 class="hero-title">Built for high-volume urban transit.</h1>
-            <p class="hero-lead">CrowdFlow pairs low-latency station telemetry with practical dispatch workflows: live overrides, diversion orders, dynamic route scoring, and shift handover reports.</p>
-          </div>
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">System Specifications</h1>
+          <p class="page-sub">Operational scope, telemetry thresholds, and technical parameters for the Kolkata CrowdFlow deployment.</p>
         </div>
-      </section>
+      </div>
 
-      <div class="inner-wrap">
-        <div class="grid-three stagger" style="--i:1">
+      <div class="grid-overview">
+        <div class="stack-16">
           <section class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Deployment Overview</h2>
+              <span class="panel-meta">Kolkata Metropolitan Area</span>
+            </div>
             <div class="panel-body">
-              <div class="eyebrow">01 · Dispatch</div>
-              <h2 class="panel-title" style="margin-bottom:8px;">Overrides & diversions</h2>
-              <p style="margin:0;color:var(--ink-2);font-size:13.5px;line-height:1.6;">Hold auto-telemetry while recording manual hub overrides, adjust Howrah platform loads, and broadcast live diversion orders to every open console.</p>
+              <div class="kv-list">
+                <div class="kv-row"><span class="kv-k">Monitored terminals</span><span class="kv-v">6 hubs (SDH, ESP, HWH, PKS, SHM, DDJ)</span></div>
+                <div class="kv-row"><span class="kv-k">Optical counter nodes</span><span class="kv-v">108 active units</span></div>
+                <div class="kv-row"><span class="kv-k">Telemetry cadence</span><span class="kv-v">3.0 seconds (WebSocket)</span></div>
+                <div class="kv-row"><span class="kv-k">Persistence layer</span><span class="kv-v">SQLite (atomic local store)</span></div>
+                <div class="kv-row"><span class="kv-k">Export formats</span><span class="kv-v">CSV snapshot, Print HTML</span></div>
+                <div class="kv-row"><span class="kv-k">Privacy compliance</span><span class="kv-v">Anonymous depth counts only</span></div>
+              </div>
             </div>
           </section>
+
           <section class="panel">
-            <div class="panel-body">
-              <div class="eyebrow">02 · Routing</div>
-              <h2 class="panel-title" style="margin-bottom:8px;">Live corridor scoring</h2>
-              <p style="margin:0;color:var(--ink-2);font-size:13.5px;line-height:1.6;">Compare any pair of Kolkata transit hubs with distance- and congestion-weighted recommendations updated from live station load.</p>
+            <div class="panel-head">
+              <h2 class="panel-title">Occupancy Threshold Bands</h2>
+              <span class="panel-meta">Standard SOP</span>
             </div>
-          </section>
-          <section class="panel">
-            <div class="panel-body">
-              <div class="eyebrow">03 · Handover</div>
-              <h2 class="panel-title" style="margin-bottom:8px;">Audit & CSV export</h2>
-              <p style="margin:0;color:var(--ink-2);font-size:13.5px;line-height:1.6;">Every override, diversion, platform edit, and incident log is persisted with timestamps for shift handover printing and CSV archival.</p>
-            </div>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Band</th>
+                  <th>Range</th>
+                  <th>Operational Protocol</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="status-inline" style="color:var(--sig-low);"><span class="status-dot" style="background:var(--sig-low);"></span>Low</span></td>
+                  <td class="mono">0–49%</td>
+                  <td>Normal staffing and standard gate throughput.</td>
+                </tr>
+                <tr>
+                  <td><span class="status-inline" style="color:var(--sig-mod);"><span class="status-dot" style="background:var(--sig-mod);"></span>Moderate</span></td>
+                  <td class="mono">50–74%</td>
+                  <td>Monitor net inflow delta; prepare standby announcements.</td>
+                </tr>
+                <tr>
+                  <td><span class="status-inline" style="color:var(--sig-high);"><span class="status-dot" style="background:var(--sig-high);"></span>High</span></td>
+                  <td class="mono">75–89%</td>
+                  <td>Open auxiliary exit gates and display alternate routes.</td>
+                </tr>
+                <tr>
+                  <td><span class="status-inline" style="color:var(--sig-crit);"><span class="status-dot" style="background:var(--sig-crit);"></span>Critical</span></td>
+                  <td class="mono">90–100%</td>
+                  <td>Throttle entry turnstiles and issue diversion order.</td>
+                </tr>
+              </tbody>
+            </table>
           </section>
         </div>
+
+        <figure class="photo-frame">
+          <img src="/assets/station.jpg" alt="Howrah Junction railway concourse during evening rush" />
+          <figcaption>Howrah Junction (HWH) main concourse — primary west-bank interchange serving platforms 01–08 with 18 active optical counters.</figcaption>
+        </figure>
       </div>
     </div>
   `;
@@ -1482,10 +1526,7 @@ function render() {
   topbarPage.textContent = meta.label;
   topbarCta.textContent = meta.cta;
   topbarCta.dataset.nav = meta.ctaTarget;
-  appEl.classList.toggle('full-bleed-top', meta.fullBleed);
 
-  const idx = Math.max(0, NAV_ORDER.indexOf(state.route));
-  navRail.style.transform = `translateY(${idx * 38}px)`;
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.nav === state.route);
   });
@@ -1518,7 +1559,7 @@ async function refreshRoutes() {
     state.selectedRouteIdx = 0;
     render();
   } catch (err) {
-    showToast(`Unable to load routes: ${err.message}`, 'error');
+    showToast(`Route lookup failed: ${err.message}`, 'error');
   }
 }
 
@@ -1528,7 +1569,7 @@ async function refreshPredictions(hubName) {
     state.predictions = await fetchJSON(`/api/predictions?hub=${encodeURIComponent(hubName)}`);
     render();
   } catch (err) {
-    showToast(`Unable to load forecast: ${err.message}`, 'error');
+    showToast(`Forecast lookup failed: ${err.message}`, 'error');
   }
 }
 
@@ -1540,6 +1581,15 @@ function wireViewEvents() {
     });
   });
 
+  const quickLogBtn = document.getElementById('quick-log-incident');
+  if (quickLogBtn) {
+    quickLogBtn.addEventListener('click', () => {
+      state.alertFormOpen = true;
+      navigate('alerts');
+      document.getElementById('alert-message')?.focus();
+    });
+  }
+
   appEl.querySelectorAll('[data-export-csv]').forEach((btn) => {
     btn.addEventListener('click', downloadCsvSnapshot);
   });
@@ -1548,17 +1598,29 @@ function wireViewEvents() {
     btn.addEventListener('click', () => window.print());
   });
 
-  appEl.querySelectorAll('[data-open-hub]').forEach((btn) => {
+  appEl.querySelectorAll('[data-sort]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.openHub);
+      const col = btn.dataset.sort;
+      if (state.sortBy === col) state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+      else {
+        state.sortBy = col;
+        state.sortDir = col === 'name' ? 'asc' : 'desc';
+      }
+      render();
+    });
+  });
+
+  appEl.querySelectorAll('[data-open-hub]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = Number(el.dataset.openHub);
       state.selectedHubId = id;
       navigate(id === 3 ? 'hub' : 'map');
     });
   });
 
-  appEl.querySelectorAll('[data-select-hub]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.selectedHubId = Number(btn.dataset.selectHub);
+  appEl.querySelectorAll('[data-select-hub]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.selectedHubId = Number(el.dataset.selectHub);
       render();
     });
   });
@@ -1607,7 +1669,6 @@ function wireViewEvents() {
     });
   });
 
-  // Hub search (Home)
   const hubSearch = document.getElementById('hub-search');
   if (hubSearch) {
     hubSearch.addEventListener('input', (e) => {
@@ -1622,7 +1683,6 @@ function wireViewEvents() {
     });
   }
 
-  // Live Map override form & diversion trigger
   const overrideRange = document.getElementById('override-range');
   const overrideVal = document.getElementById('override-val');
   if (overrideRange && overrideVal) {
@@ -1670,23 +1730,19 @@ function wireViewEvents() {
           updateAlertBadge();
         }
         if (res.log) prependShiftLog(res.log);
-        showToast(`Diversion activated for ${hub ? hub.name : 'hub'}.`, 'success');
+        showToast(`Diversion issued for ${hub ? hub.name : 'station'}.`, 'success');
         render();
       } catch (err) {
-        showToast(`Could not activate diversion: ${err.message}`, 'error');
+        showToast(`Could not issue diversion: ${err.message}`, 'error');
       }
     });
   }
 
-  // Forecast selector
   const forecastSelect = document.getElementById('forecast-hub-select');
   if (forecastSelect) {
-    forecastSelect.addEventListener('change', (e) => {
-      refreshPredictions(e.target.value);
-    });
+    forecastSelect.addEventListener('change', (e) => refreshPredictions(e.target.value));
   }
 
-  // Route finder selectors & broadcast
   const originSel = document.getElementById('route-origin');
   const destSel = document.getElementById('route-dest');
   const swapBtn = document.getElementById('swap-route-btn');
@@ -1716,13 +1772,14 @@ function wireViewEvents() {
       render();
     });
   });
+
   const broadcastRouteBtn = document.getElementById('broadcast-route-btn');
   if (broadcastRouteBtn) {
     broadcastRouteBtn.addEventListener('click', async () => {
       const originHub = state.hubs.find((h) => h.name === state.routeOrigin);
       const selectedRoute = state.routes[state.selectedRouteIdx] || state.routes[0];
       if (!originHub || !selectedRoute) return;
-      const note = `Direct riders to ${selectedRoute.name} (${selectedRoute.duration}, ${selectedRoute.density}% load) toward ${state.routeDest}.`;
+      const note = `Direct passengers to ${selectedRoute.name} (${selectedRoute.duration}, ${selectedRoute.density}% load) toward ${state.routeDest}.`;
       try {
         const res = await fetchJSON('/api/diversions', {
           method: 'POST',
@@ -1735,14 +1792,13 @@ function wireViewEvents() {
           updateAlertBadge();
         }
         if (res.log) prependShiftLog(res.log);
-        showToast(`Diversion signage broadcast for ${originHub.name}.`, 'success');
+        showToast(`Diversion broadcast for ${originHub.name}.`, 'success');
       } catch (err) {
         showToast(`Broadcast failed: ${err.message}`, 'error');
       }
     });
   }
 
-  // Howrah platform editing
   appEl.querySelectorAll('[data-edit-platform]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const num = Number(btn.dataset.editPlatform);
@@ -1784,7 +1840,7 @@ function wireViewEvents() {
         }
         if (res.log) prependShiftLog(res.log);
         state.editingPlatform = null;
-        showToast(`Howrah Platform ${String(num).padStart(2, '0')} updated to ${load}%.`, 'success');
+        showToast(`Platform ${String(num).padStart(2, '0')} updated to ${load}%.`, 'success');
         render();
       } catch (err) {
         showToast(`Platform update failed: ${err.message}`, 'error');
@@ -1792,15 +1848,12 @@ function wireViewEvents() {
     });
   });
 
-  // Alerts view controls
   const toggleAlertFormBtn = document.getElementById('toggle-alert-form');
   if (toggleAlertFormBtn) {
     toggleAlertFormBtn.addEventListener('click', () => {
       state.alertFormOpen = !state.alertFormOpen;
       render();
-      if (state.alertFormOpen) {
-        document.getElementById('alert-message')?.focus();
-      }
+      if (state.alertFormOpen) document.getElementById('alert-message')?.focus();
     });
   }
   const newAlertForm = document.getElementById('new-alert-form');
@@ -1822,7 +1875,7 @@ function wireViewEvents() {
         }
         if (res.log) prependShiftLog(res.log);
         state.alertFormOpen = false;
-        showToast('Field incident published to network alerts.', 'success');
+        showToast('Incident published.', 'success');
         render();
       } catch (err) {
         showToast(err.message, 'error');
@@ -1858,7 +1911,7 @@ function wireViewEvents() {
         updateAlertBadge();
         render();
       } catch (err) {
-        showToast(`Failed to mark read: ${err.message}`, 'error');
+        showToast(`Update failed: ${err.message}`, 'error');
       }
     });
   });
@@ -1872,7 +1925,7 @@ function wireViewEvents() {
         updateAlertBadge();
         render();
       } catch (err) {
-        showToast(`Failed to reopen alert: ${err.message}`, 'error');
+        showToast(`Update failed: ${err.message}`, 'error');
       }
     });
   });
@@ -1884,10 +1937,10 @@ function wireViewEvents() {
         state.alerts = state.alerts.filter((a) => a.id !== id);
         if (res.log) prependShiftLog(res.log);
         updateAlertBadge();
-        showToast('Alert removed from queue.', 'info');
+        showToast('Incident removed.', 'info');
         render();
       } catch (err) {
-        showToast(`Failed to remove alert: ${err.message}`, 'error');
+        showToast(`Remove failed: ${err.message}`, 'error');
       }
     });
   });
@@ -1899,10 +1952,10 @@ function wireViewEvents() {
         state.alerts.forEach((a) => { a.read = true; });
         if (res.log) prependShiftLog(res.log);
         updateAlertBadge();
-        showToast('All alerts marked as read.', 'success');
+        showToast('All incidents marked read.', 'success');
         render();
       } catch (err) {
-        showToast(`Failed to mark all read: ${err.message}`, 'error');
+        showToast(`Update failed: ${err.message}`, 'error');
       }
     });
   }
@@ -1923,9 +1976,7 @@ function openMobileMenu() {
 function navigate(route) {
   const next = PAGE_META[route] ? route : 'home';
   state.route = next;
-  if (location.hash !== `#${next}`) {
-    history.replaceState(null, '', `#${next}`);
-  }
+  if (location.hash !== `#${next}`) history.replaceState(null, '', `#${next}`);
   closeMobileMenu();
   window.scrollTo({ top: 0, behavior: 'auto' });
   render();
@@ -1936,11 +1987,10 @@ function applyLiveUpdates(updates) {
     const existing = state.hubs.find((h) => h.id === u.id);
     if (existing) {
       existing.density = u.density;
-      existing.label = u.label || densityLabel(u.density);
-      existing.color = u.color || densityColor(u.density);
+      existing.label = densityLabel(u.density);
     }
-    const color = u.color || densityColor(u.density);
-    const label = u.label || densityLabel(u.density);
+    const color = densityToken(u.density);
+    const label = densityLabel(u.density);
 
     const dEl = document.getElementById(`density-${u.id}`);
     if (dEl) dEl.textContent = `${u.density}%`;
@@ -1951,24 +2001,14 @@ function applyLiveUpdates(updates) {
       mEl.style.backgroundColor = color;
     }
 
-    const lEl = document.getElementById(`label-${u.id}`);
-    if (lEl) {
-      lEl.textContent = label;
-      lEl.style.color = color;
+    const sEl = document.getElementById(`status-${u.id}`);
+    if (sEl) {
+      sEl.style.color = color;
+      sEl.innerHTML = `<span class="status-dot" style="background:${color}"></span>${label}`;
     }
 
     const pinDot = document.getElementById(`pin-dot-${u.id}`);
     if (pinDot) pinDot.setAttribute('fill', color);
-
-    const pinHalo = document.getElementById(`pin-halo-${u.id}`);
-    if (pinHalo) pinHalo.setAttribute('fill', color);
-
-    const pinPulse = document.getElementById(`pin-pulse-${u.id}`);
-    if (pinPulse) {
-      pinPulse.setAttribute('stroke', color);
-      pinPulse.setAttribute('opacity', u.density >= 75 ? '0.7' : '0');
-      pinPulse.classList.toggle('pulse-ring', u.density >= 75);
-    }
 
     const pinVal = document.getElementById(`pin-val-${u.id}`);
     if (pinVal) {
@@ -1977,13 +2017,6 @@ function applyLiveUpdates(updates) {
     }
 
     if (u.id === 1) {
-      const heroD = document.getElementById('hero-density-1');
-      if (heroD) animateNumber(heroD, u.density, { suffix: '%', duration: 600 });
-      const heroL = document.getElementById('hero-label-1');
-      if (heroL) {
-        heroL.textContent = label;
-        heroL.style.color = color;
-      }
       const scrubNow = document.getElementById('scrub-now-val');
       if (scrubNow) scrubNow.textContent = `${u.density}%`;
       if (state.forecastIndex === 0) {
@@ -1995,28 +2028,26 @@ function applyLiveUpdates(updates) {
       }
       const lidarLive = document.getElementById('lidar-live-text');
       if (lidarLive) {
-        lidarLive.textContent = `${u.density}% LIVE`;
+        lidarLive.textContent = `${u.density}%`;
         lidarLive.style.color = color;
       }
     }
 
     if (u.id === 3) {
-      const hubOcc = document.getElementById('hub-occupancy');
-      if (hubOcc) {
-        hubOcc.textContent = `${u.density}%`;
-        hubOcc.style.color = color;
-      }
       const hubKpiOcc = document.getElementById('hub-kpi-occ');
-      if (hubKpiOcc) animateNumber(hubKpiOcc, u.density, { suffix: '%', duration: 600 });
+      if (hubKpiOcc) {
+        hubKpiOcc.textContent = `${u.density}%`;
+        hubKpiOcc.style.color = color;
+      }
     }
 
     if (u.id === state.selectedHubId) {
       const iDens = document.getElementById('inspector-density');
       if (iDens) iDens.textContent = `${u.density}%`;
-      const iLbl = document.getElementById('inspector-label');
-      if (iLbl) {
-        iLbl.textContent = label;
-        iLbl.style.color = color;
+      const iStatus = document.getElementById('inspector-status');
+      if (iStatus) {
+        iStatus.style.color = color;
+        iStatus.innerHTML = `<span class="status-dot" style="background:${color}"></span>${label}`;
       }
       const iMeter = document.getElementById('inspector-meter');
       if (iMeter) {
@@ -2028,27 +2059,24 @@ function applyLiveUpdates(updates) {
 
   const stats = computeStats();
   const kpiAvg = document.getElementById('kpi-avg');
-  if (kpiAvg) animateNumber(kpiAvg, stats.avg, { suffix: '%', duration: 600 });
+  if (kpiAvg) kpiAvg.textContent = `${stats.avg}%`;
   const kpiPeak = document.getElementById('kpi-peak');
   if (kpiPeak) {
-    animateNumber(kpiPeak, stats.peak, { suffix: '%', duration: 600 });
-    kpiPeak.style.color = densityColor(stats.peak);
+    kpiPeak.textContent = `${stats.peak}%`;
+    kpiPeak.style.color = densityToken(stats.peak);
   }
+  const kpiPeakName = document.getElementById('kpi-peak-name');
+  if (kpiPeakName) kpiPeakName.textContent = stats.peakName;
 }
 
 function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${location.host}/`;
   let ws;
   try {
-    ws = new WebSocket(url);
+    ws = new WebSocket(`${proto}//${location.host}/`);
   } catch {
     return;
   }
-
-  ws.addEventListener('open', () => {
-    state.wsConnected = true;
-  });
 
   ws.addEventListener('message', (ev) => {
     try {
@@ -2087,12 +2115,11 @@ function connectWS() {
         updateSimulationUI();
       }
     } catch {
-      // Ignore malformed frames
+      // Ignore malformed payloads
     }
   });
 
   ws.addEventListener('close', () => {
-    state.wsConnected = false;
     setTimeout(connectWS, 3000);
   });
 
@@ -2102,6 +2129,14 @@ function connectWS() {
 }
 
 function initShellEvents() {
+  applyTheme(state.theme);
+
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.setTheme);
+    });
+  });
+
   document.querySelectorAll('.sidebar [data-nav]').forEach((el) => {
     el.addEventListener('click', (e) => {
       e.preventDefault();
@@ -2116,22 +2151,21 @@ function initShellEvents() {
   if (simToggleBtn) {
     simToggleBtn.addEventListener('click', async () => {
       try {
-        const next = !state.simulationEnabled;
         const res = await fetchJSON('/api/simulation', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: next })
+          body: JSON.stringify({ enabled: !state.simulationEnabled })
         });
         state.simulationEnabled = Boolean(res.enabled);
         if (res.log) prependShiftLog(res.log);
         updateSimulationUI();
         showToast(
-          state.simulationEnabled ? 'Live 3-second telemetry resumed.' : 'Telemetry held steady for manual entry.',
+          state.simulationEnabled ? 'Automatic feed resumed.' : 'Feed held for manual entry.',
           'info'
         );
-        if (state.route === 'map' || state.route === 'home' || state.route === 'hub') render();
+        if (state.route === 'map' || state.route === 'hub') render();
       } catch (err) {
-        showToast(`Failed to toggle stream: ${err.message}`, 'error');
+        showToast(`Failed to toggle feed: ${err.message}`, 'error');
       }
     });
   }
@@ -2183,7 +2217,7 @@ async function boot() {
   try {
     await loadInitialData();
   } catch (err) {
-    appEl.innerHTML = `<div class="inner-wrap"><div class="panel"><div class="panel-body">Unable to load transit telemetry (${esc(err.message)}).</div></div></div>`;
+    appEl.innerHTML = `<div class="panel"><div class="panel-body">Unable to load transit telemetry (${esc(err.message)}).</div></div>`;
     return;
   }
 
