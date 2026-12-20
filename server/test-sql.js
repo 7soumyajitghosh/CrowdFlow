@@ -1,23 +1,17 @@
 const SQL = require('sql.js');
 (async () => {
-  console.log('typeof SQL:', typeof SQL);
-  let DB;
-  if (typeof SQL === 'function') {
-    const resolved = await SQL();
-    console.log('resolved typeof:', typeof resolved);
-    DB = resolved.Database || resolved.default;
-  } else if (SQL.default) {
-    DB = SQL.default.Database || SQL.default;
-  } else {
-    DB = SQL.Database || SQL;
-  }
-  console.log('DB:', typeof DB);
+  const SQLlib = await SQL();
+  const DB = SQLlib.Database;
   const db = new DB();
   db.run('CREATE TABLE t (a INTEGER, b TEXT)');
   db.run('INSERT INTO t VALUES (?, ?)', [1, 'hello']);
+  db.run('INSERT INTO t VALUES (?, ?)', [2, 'world']);
   const stmt = db.prepare('SELECT * FROM t');
-  const rows = stmt.all();
+  const rows = [];
+  let row;
+  while ((row = stmt.get()) !== null) rows.push(row);
   console.log('rows:', JSON.stringify(rows));
   stmt.free();
   db.close();
+  console.log('OK');
 })().catch((e) => { console.error('ERR', e); process.exit(1); });
