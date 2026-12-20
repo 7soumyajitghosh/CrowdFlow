@@ -1,0 +1,5 @@
+{
+  "name": "CrowdFlow",
+  "description": "Smart-city crowd monitoring, forecasting up to 60 minutes, and smarter transit routes across Kolkata's transit hubs.",
+  "requestFramePermissions": []
+}
