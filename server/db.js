@@ -115,11 +115,10 @@ function seed() {
   ];
   const hubStmt = db.prepare(`INSERT INTO hubs (name, density, status, inflow, outflow, dwell, lat, lng) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   const hubIds = [];
-  for (const h of hubData) {
-    hubStmt.bind(h);
-    const res = hubStmt.run();
-    hubIds.push(res.lastInsertRowid);
-    hubStmt.bind([]);
+  for (let i = 0; i < hubData.length; i++) {
+    hubStmt.bind(hubData[i]);
+    hubStmt.run();
+    hubIds.push(i + 1);
   }
   hubStmt.free();
   const howrahId = hubIds[2];
