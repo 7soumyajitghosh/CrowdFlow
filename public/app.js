@@ -47,8 +47,12 @@ const esc = (s) =>
 
 async function request(path, options) {
   const res = await fetch(`${API}${path}`, options);
-  if (!res.ok) {
+  const ct = res.headers.get('content-type') ?? '';
+  if (!res.ok || !ct.includes('application/json')) {
     let msg = `Request failed (${res.status})`;
+    if (!ct.includes('application/json')) {
+      msg = `Server returned non-JSON response (${res.status}). Expected JSON API, got HTML.`;
+    }
     try {
       const body = await res.json();
       if (body && body.error) msg = body.error;
