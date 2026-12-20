@@ -4,12 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node server.js",
+    "dev": "node server/server.js",
     "build": "node -e \"console.log('Static site build complete')\"",
-    "start": "node server.js",
-    "lint": "node --check server.js"
+    "start": "node server/server.js",
+    "test": "node --test server/logic.test.js",
+    "lint": "node --check server/server.js && node --check server/db.js && node --check server/logic.js && node --check public/app.js"
   },
   "dependencies": {
-    "express": "^5.3.0"
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "sql.js": "^1.17.0",
+    "ws": "^8.23.4"
   }
 }
