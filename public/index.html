@@ -1,0 +1,183 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CrowdFlow | Kolkata Smart Mobility</title>
+<style>
+* { box-sizing: border-box; margin: 0 }
+body { background: #07111f; color: #e8eef7; font: 15px/1.5 Roboto, system-ui, sans-serif }
+nav { display: flex; gap: 4px; align-items: center; overflow-x: auto; padding: 12px 16px; background: #0b1626; position: sticky; top: 0; z-index: 9; white-space: nowrap }
+nav b { font-size: 21px; margin-right: auto; padding-right: 16px }
+nav b i { color: #22e0e0; font-style: normal }
+button { font: inherit; color: inherit; background: #132338; border: 1px solid #27405c; border-radius: 10px; padding: 8px 13px; cursor: pointer }
+nav button { background: none; border-color: transparent }
+button.on { color: #22e0e0; border-color: #22e0e0; background: #0f3440 }
+main { padding: 18px; max-width: 1300px; margin: auto }
+h1 { font-size: clamp(22px, 3vw, 30px); margin-bottom: 14px }
+.g { display: grid; gap: 14px; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start }
+@media (max-width: 760px) { .g { grid-template-columns: 1fr } }
+.c { background: #101e31; border: 1px solid #243a55; border-radius: 14px; padding: 16px; margin-bottom: 14px }
+img { width: 100%; display: block; border-radius: 14px; border: 1px solid #243a55; margin-bottom: 12px }
+.r { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid #1d3049 }
+.n { font-size: 34px; font-weight: 700 }
+.bar { height: 6px; background: #1d3049; border-radius: 4px; margin: 4px 0 }
+.bar u { display: block; height: 100%; border-radius: 4px }
+.hero { min-height: 75vh; display: flex; flex-direction: column; justify-content: center; gap: 18px; border-radius: 18px; padding: 28px; background: linear-gradient(90deg, #07111f 30%, #07111f33) }
+.hero h2 { font-size: clamp(36px, 6.5vw, 76px); line-height: 1.02 }
+.hero em { font-style: normal; display: block; background: linear-gradient(90deg, #19e3e3, #96ee32); -webkit-background-clip: text; color: transparent }
+.f { display: flex; gap: 10px; flex-wrap: wrap }
+.p { background: #22d8e0; color: #04202a; font-weight: 700 }
+.place { width: 100%; height: 200px; border-radius: 14px; border: 1px solid #243a55; background: linear-gradient(135deg, #132338 0%, #0f1c2e 100%); display: flex; align-items: center; justify-content: center; color: #64748b; font-size: 14px; margin-bottom: 12px }
+.live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #22d8e0; box-shadow: 0 0 8px #22d8e0; animation: pulse 2s infinite; margin-right: 6px }
+@keyframes pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.4 } }
+.alert-item { border-left: 3px solid #243a55; padding: 10px 12px; margin-bottom: 8px; background: #0f1a2c; border-radius: 0 8px 8px 0 }
+.alert-item.critical { border-left-color: #ef4444 }
+.alert-item.high { border-left-color: #fb8c28 }
+.alert-item.info { border-left-color: #3b9cf5 }
+.alert-item.success { border-left-color: #4ade80 }
+.alert-item .t { font-weight: 700 }
+.alert-item .m { opacity: 0.9; font-size: 14px; margin-top: 2px }
+.small { font-size: 13px; opacity: 0.85 }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #0b1626; border: 1px solid #27405c; color: #e8eef7; padding: 10px 16px; border-radius: 10px; display: none; z-index: 50; font-size: 14px }
+</style>
+<nav id="nav"><b><i>Ⓒ</i> CrowdFlow</b></nav>
+<main id="m"></main>
+<div class="toast" id="toast"></div>
+<script>
+const API = location.origin;
+const m = document.getElementById('m');
+const nav = document.getElementById('nav');
+const toast = document.getElementById('toast');
+
+const densityLabel = (v) => v >= 90 ? 'critical' : v >= 75 ? 'high' : v >= 50 ? 'moderate' : 'low';
+const densityColor = (v) => v >= 90 ? '#ef4444' : v >= 75 ? '#fb8c28' : v >= 50 ? '#f7c93e' : '#4ade80';
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+async function get(url) {
+  const r = await fetch(`${API}${url}`);
+  if (!r.ok) throw new Error(`API ${url} failed`);
+  return r.json();
+}
+
+const card = (t, b) => `<div class="c"><h3 style="margin-bottom:8px">${esc(t)}</h3>${b}</div>`;
+const rows = (a) => a.map(([k, v]) => `<div class="r"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+const bars = (a) => a.map(([k, v]) => `<div class="r"><span>${esc(k)}</span><b style="color:${densityColor(v)}">${esc(v)}%</b></div><div class="bar"><u style="width:${v}%;background:${densityColor(v)}"></u></div>`).join('');
+const place = (h) => `<div class="place">${esc(h)} view</div>`;
+const line = (d, c) => `<svg viewBox="0 0 300 100" style="width:100%"><polyline fill="none" stroke="${c}" stroke-width="3" points="${d.map((v, i) => i * 300 / (d.length - 1) + ',' + (100 - v)).join(' ')}"/></svg>`;
+const page = (h, l, r) => `<h1>${esc(h)}</h1><div class="g"><div>${l}</div>${r ? `<div>${r}</div>` : ''}</div>`;
+
+const hubs = [
+  ['Sealdah Station', 22.5726, 88.3639],
+  ['Esplanade', 22.5668, 88.3501],
+  ['Howrah Station', 22.5821, 88.3441],
+  ['Park Street', 22.5594, 88.3510],
+  ['Shalimar', 22.5657, 88.2920],
+  ['Dum Dum Junction', 22.6237, 88.4228]
+];
+
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.style.display = 'block';
+  setTimeout(() => { toast.style.display = 'none'; }, 2000);
+}
+
+function applyLiveUpdate(updates) {
+  for (const u of updates) {
+    const el = document.getElementById('density-' + u.id);
+    if (el) {
+      el.textContent = u.density + '%';
+      el.style.color = densityColor(u.density);
+      const bar = document.getElementById('bar-' + u.id);
+      if (bar) { bar.style.width = u.density + '%'; bar.style.background = densityColor(u.density); }
+    }
+  }
+}
+
+// Pages
+const P = {
+  Home: async () => {
+    const data = await get('/api/hubs');
+    const top = data[0];
+    return `<section class="hero"><h2>SEE THE CROWD<em>BEFORE IT BUILDS.</em></h2><p>Predict urban congestion. Monitor crowd movement.<br>Discover smarter ways to move across Kolkata&rsquo;s transit hubs.</p><div class="f"><button class="p" onclick="go('Live Map')">Explore Live Map</button><button onclick="go('Predictions')">View Predictions</button></div><div class="f"><div class="c">${esc(top.name)}<div class="n" id="density-${top.id}">${top.density}%</div>Crowd density <span class="live-dot"></span>Live</div></div></section>`;
+  },
+  'Live Map': async () => {
+    const data = await get('/api/hubs');
+    const list = data.map((h) => `<div class="c">${esc(h.name)}<div class="r"><span>Density</span><b id="density-${h.id}" style="color:${densityColor(h.density)}">${h.density}%</b></div><div class="bar" id="bar-${h.id}"><u style="width:${h.density}%;background:${densityColor(h.density)}"></u></div><span class="small">${densityLabel(h.density).toUpperCase()} &bull; ${h.inflow ? h.inflow.toLocaleString() : '-'} inflow/hr</span></div>`).join('');
+    return page('Live Crowd Map', place('Map') + card('Hub density', list), card('Density key', rows([['🟢 Low', 'under 50%'], ['🟡 Moderate', '50–74%'], ['🟠 High', '75–89%'], ['🔴 Critical', '90%+']])));
+  },
+  Predictions: async () => {
+    const p = await get('/api/predictions');
+    const lineData = [45, 56, 78, p.now, p.forecasts[0]?.level ?? 93, p.forecasts[1]?.level ?? 88, p.forecasts[2]?.level ?? 70];
+    return page('Next Move: Predictive Intelligence', place('Prediction') + card('Predicted crowd level', `<div class="n" style="color:${densityColor(p.forecasts[0]?.level ?? 93)}">${p.forecasts[0]?.level ?? p.now}%</div>` + line(lineData, '#ef4444') + `<p>Surge peak expected in about ${p.forecasts[0]?.offset ?? 12} minutes at ${esc(p.hub)}.</p>`), card('Forecast by offset', bars(p.forecasts.map((f) => ['+' + f.offset + ' min', f.level]))));
+  },
+  Routes: async () => {
+    const data = await get('/api/routes');
+    const opts = data.map((r) => `<button class="rt" style="width:100%;text-align:left;margin-top:10px;background:${r.recommended ? '#132338' : 'transparent'}" onclick="pick(this)"><b>${esc(r.name)}</b> · ${esc(r.duration)} · ${esc(r.distance)}<br>Crowd density <span style="color:${densityColor(r.density)}">${r.density}%</span></button>`).join('');
+    return page('Find your smarter route', place('Route') + card('Sealdah to Esplanade', opts));
+  },
+  'Transit Hub': async () => {
+    const hub = await get('/api/hubs/3');
+    const plats = await get('/api/hubs/3/platforms');
+    const sens = await get('/api/hubs/3/sensors');
+    return page('Hub Watch: Howrah Station', place('Station') + card('Now', rows([['Occupancy', hub.density + '%'], ['Inflow', hub.inflow.toLocaleString() + '/hr'], ['Outflow', hub.outflow.toLocaleString() + '/hr'], ['Avg. dwell', hub.dwell + ' min']])) + card('Platforms', bars(plats.map((p) => ['Platform ' + p.number, p.load]))) + card('Sensors', rows([['Status', sens.status], ['Coverage', sens.coverage + '%'], ['Active nodes', sens.active_nodes + '/' + sens.total_nodes], ['Latency', sens.latency + ' ms']])));
+  },
+  LiDAR: async () => {
+    const l = await get('/api/lidar');
+    return page('LiDAR Vision (live)', place('LiDAR') + card('Sensor status', rows([['Status', l.status], ['Coverage', l.coverage + '%'], ['Active nodes', l.active_nodes + '/' + l.total_nodes], ['Latency', l.latency + ' ms']])) + card('Crowd estimate', `<div class="n">${l.estimate}</div>Density ${l.density}% (${densityLabel(l.density)}), ${l.per_minute}` + rows(l.zones.map((z) => [z.name, z.value]))));
+  },
+  Analytics: async () => {
+    const a = await get('/api/analytics');
+    return page('City Pulse', card('Hourly crowd trend', line(a.trend.map((t) => t.value), '#3b9cf5')) + card('Congestion by mode', rows([['Metro', '44%'], ['Rail', '32%'], ['Bus', '14%'], ['Foot traffic', '10%']])) + card('Today', rows([['Footfall', a.today.footfall.toLocaleString() + ' (+4.2%)'], ['Average density', a.today.avg_density + '%'], ['Peak', a.today.peak + '%'], ['Sensors online', a.today.sensors_online + '%']])) + card('Distribution', `<div style="width:180px;height:180px;margin:12px auto;border-radius:50%;background:conic-gradient(#2dd4e0 0 18%,#f7c93e 0 60%,#fb8c28 0 86%,#ef4444 0)"></div>` + rows(a.distribution.map((d) => [d.name, d.value + '%']))));
+  },
+  Alerts: async () => {
+    const data = await get('/api/alerts');
+    const list = data.map((a) => `<div class="alert-item ${a.type}"><div class="t">${esc(a.message)}</div><div class="m">${esc(a.location)} &bull; ${esc(a.ago)} ago${a.read ? ' &middot; read' : ''}</div></div>`).join('');
+    return page('Alerts', list, `<button onclick="markRead()">Mark all as read</button>`);
+  },
+  About: async () => {
+    return page('Sense the city. Predict the crowd. Move smarter.', place('About') + card('About CrowdFlow', '<p>An AI-powered smart-city platform for real-time crowd monitoring, forecasting up to 60 minutes and smarter movement across Kolkata&rsquo;s transit hubs.</p><p>Backend: Node.js + Express + SQLite with live WebSocket updates.</p>'));
+  }
+};
+
+let current = null;
+function pick(e) {
+  document.querySelectorAll('.rt').forEach((b) => b.classList.toggle('on', b === e));
+}
+async function markRead() {
+  const data = await get('/api/alerts');
+  await Promise.all(data.map((a) => fetch(`${API}/api/alerts/${a.id}/read`, { method: 'POST' })));
+  go('Alerts');
+  showToast('All alerts marked as read');
+}
+async function go(k) {
+  m.innerHTML = '<p class="small">Loading&hellip;</p>';
+  try {
+    m.innerHTML = await P[k]();
+  } catch (err) {
+    m.innerHTML = `<div class="c">Error loading ${esc(k)}: ${esc(err.message)}</div>`;
+  }
+  [...nav.querySelectorAll('button')].forEach((b) => b.classList.toggle('on', b.textContent === k));
+  scrollTo(0, 0);
+  current = k;
+}
+
+for (const k of ['Home', 'Live Map', 'Predictions', 'Routes', 'Transit Hub', 'LiDAR', 'Analytics', 'Alerts', 'About']) {
+  const b = document.createElement('button');
+  b.textContent = k;
+  b.onclick = () => go(k);
+  nav.append(b);
+}
+
+let ws;
+function connectWS() {
+  ws = new WebSocket(`${API.replace('http', 'ws')}/`);
+  ws.onopen = () => { /* connected */ };
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'crowd_update') applyLiveUpdate(msg.hubs);
+    } catch (e) { /* ignore malformed */ }
+  };
+  ws.onclose = () => { setTimeout(connectWS, 1500); };
+  ws.onerror = () => { ws.close(); };
+}
+connectWS();
+
+go('Home');
+</script></html>
