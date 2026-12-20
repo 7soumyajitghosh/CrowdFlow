@@ -8,10 +8,13 @@ const SQL = require('sql.js');
   db.run('INSERT INTO t VALUES (?, ?)', [2, 'world']);
   const stmt = db.prepare('SELECT * FROM t');
   const rows = [];
-  let row;
-  while ((row = stmt.get()) !== null) rows.push(row);
+  while (stmt.step()) rows.push(stmt.get());
   console.log('rows:', JSON.stringify(rows));
   stmt.free();
+  // named columns via exec
+  const named = [];
+  db.exec('SELECT * FROM t', (row) => named.push(row));
+  console.log('named:', JSON.stringify(named));
   db.close();
   console.log('OK');
 })().catch((e) => { console.error('ERR', e); process.exit(1); });
