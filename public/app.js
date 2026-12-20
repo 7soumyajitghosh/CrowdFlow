@@ -1,3 +1,5 @@
+import { localRequest, tickLocalHubs, buildLocalCSV } from './local-store.js';
+
 const PAGE_META = {
   home: { label: 'Overview', cta: 'Corridor Map', ctaTarget: 'map' },
   map: { label: 'Corridor Map', cta: 'Forecast', ctaTarget: 'predictions' },
@@ -65,8 +67,11 @@ const state = {
   shiftLog: [],
   selectedHubId: 1,
   forecastIndex: 0,
-  simulationEnabled: true
+  simulationEnabled: true,
+  dataMode: 'server'
 };
+
+let localTickTimer = null;
 
 const appEl = document.getElementById('app');
 const sidebarEl = document.getElementById('sidebar');
@@ -187,17 +192,29 @@ function updateClock() {
 }
 
 async function fetchJSON(url, opts = {}) {
+  if (state.dataMode === 'local') {
+    return localRequest(url, opts);
+  }
+
   const method = (opts.method || 'GET').toUpperCase();
   const headers = {
     Accept: 'application/json',
     ...(opts.headers || {})
   };
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    ...(method === 'GET' ? { cache: 'no-store' } : {}),
-    ...opts,
-    headers
-  });
+
+  let res;
+  try {
+    res = await fetch(url, {
+      credentials: 'same-origin',
+      ...(method === 'GET' ? { cache: 'no-store' } : {}),
+      ...opts,
+      headers
+    });
+  } catch (networkErr) {
+    const err = new Error(networkErr?.message || `Network error requesting ${url}.`);
+    err.isApiUnavailable = true;
+    throw err;
+  }
 
   const contentType = res.headers.get('content-type') || '';
   const text = await res.text();
@@ -214,16 +231,23 @@ async function fetchJSON(url, opts = {}) {
   }
 
   if (!res.ok) {
+    const isHtml = contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(text);
     const serverMsg = parsedOk && data && typeof data === 'object' ? data.error : null;
-    throw new Error(serverMsg || `HTTP ${res.status} from ${url}`);
+    const err = new Error(serverMsg || `HTTP ${res.status} from ${url}`);
+    if (isHtml && (res.status === 404 || res.status === 405)) {
+      err.isApiUnavailable = true;
+    }
+    throw err;
   }
 
   if (!parsedOk) {
     const isHtml = contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(text);
     if (isHtml) {
-      throw new Error(
+      const err = new Error(
         `Session expired or API server unavailable (${url} returned HTML instead of JSON).`
       );
+      err.isApiUnavailable = true;
+      throw err;
     }
     throw new Error(`Invalid JSON received from ${url}.`);
   }
@@ -245,23 +269,37 @@ function requireObject(value, url) {
   return value;
 }
 
-async function loadInitialData() {
+async function fetchInitialBatch() {
   const routesUrl = `/api/routes?origin=${encodeURIComponent(state.routeOrigin)}&destination=${encodeURIComponent(state.routeDest)}`;
   const predictionsUrl = `/api/predictions?hub=${encodeURIComponent(state.forecastHub)}`;
-  const [hubs, platforms, howrahSensors, predictions, routes, lidar, analytics, alerts, diversions, shiftLog, sim] =
-    await Promise.all([
-      fetchJSON('/api/hubs'),
-      fetchJSON('/api/hubs/3/platforms'),
-      fetchJSON('/api/hubs/3/sensors'),
-      fetchJSON(predictionsUrl),
-      fetchJSON(routesUrl),
-      fetchJSON('/api/lidar'),
-      fetchJSON('/api/analytics'),
-      fetchJSON('/api/alerts'),
-      fetchJSON('/api/diversions'),
-      fetchJSON('/api/shift-log'),
-      fetchJSON('/api/simulation')
-    ]);
+  return Promise.all([
+    fetchJSON('/api/hubs'),
+    fetchJSON('/api/hubs/3/platforms'),
+    fetchJSON('/api/hubs/3/sensors'),
+    fetchJSON(predictionsUrl),
+    fetchJSON(routesUrl),
+    fetchJSON('/api/lidar'),
+    fetchJSON('/api/analytics'),
+    fetchJSON('/api/alerts'),
+    fetchJSON('/api/diversions'),
+    fetchJSON('/api/shift-log'),
+    fetchJSON('/api/simulation')
+  ]);
+}
+
+async function loadInitialData() {
+  let batch;
+  try {
+    batch = await fetchInitialBatch();
+  } catch (err) {
+    if (err && err.isApiUnavailable) {
+      state.dataMode = 'local';
+      batch = await fetchInitialBatch();
+    } else {
+      throw err;
+    }
+  }
+  const [hubs, platforms, howrahSensors, predictions, routes, lidar, analytics, alerts, diversions, shiftLog, sim] = batch;
   state.hubs = requireArray(hubs, '/api/hubs');
   state.platforms = requireArray(platforms, '/api/hubs/3/platforms');
   state.howrahSensors = requireObject(howrahSensors, '/api/hubs/3/sensors');
@@ -340,12 +378,24 @@ function computeStats() {
 }
 
 function downloadCsvSnapshot() {
+  const filename = `crowdflow-snapshot-${new Date().toISOString().slice(0, 10)}.csv`;
   const link = document.createElement('a');
-  link.href = '/api/export/csv';
-  link.download = `crowdflow-snapshot-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+  if (state.dataMode === 'local') {
+    const blob = new Blob([buildLocalCSV()], { type: 'text/csv;charset=utf-8;' });
+    const blobUrl = URL.createObjectURL(blob);
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  } else {
+    link.href = '/api/export/csv';
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
   showToast('CSV snapshot exported.', 'success');
 }
 
@@ -2127,6 +2177,16 @@ function applyLiveUpdates(updates) {
 }
 
 function connectWS() {
+  if (state.dataMode === 'local') {
+    if (localTickTimer) clearInterval(localTickTimer);
+    localTickTimer = setInterval(() => {
+      if (!state.simulationEnabled) return;
+      const updates = tickLocalHubs();
+      if (Array.isArray(updates)) applyLiveUpdates(updates);
+    }, 3000);
+    return;
+  }
+
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   let ws;
   try {

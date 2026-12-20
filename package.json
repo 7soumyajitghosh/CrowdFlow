@@ -8,7 +8,7 @@
     "build": "node -e \"console.log('Static site build complete')\"",
     "start": "node server/server.js",
     "test": "node --test server/logic.test.js",
-    "lint": "node --check server/server.js && node --check server/db.js && node --check server/logic.js && node --check public/app.js"
+    "lint": "node --check server/server.js && node --check server/db.js && node --check server/logic.js && node --check public/app.js && node --check public/local-store.js"
   },
   "dependencies": {
     "cors": "^2.8.6",
