@@ -9,10 +9,16 @@ import {
   densityLabel,
   densityColor,
   validateDensity,
+  validatePlatformLoad,
   parsePositiveId,
   computeNextDensity,
   mapHubRow,
-  computeDistribution
+  computeDistribution,
+  computeRoutesForPair,
+  computeHubPredictions,
+  validateAlertInput,
+  formatCSV,
+  recommendedActionForDensity
 } from './logic.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -21,14 +27,46 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '64kb' }));
 app.use(express.static(PUBLIC_DIR));
 
-app.get('/api/hubs', (req, res) => {
-  const rows = queryAll(
-    `SELECT id, name, density, status, inflow, outflow, dwell, lat, lng FROM hubs ORDER BY id`
+let simulationEnabled = true;
+
+function logShiftAction(actor, action, target, detail) {
+  run(
+    `INSERT INTO shift_log (actor, action, target, detail) VALUES (?, ?, ?, ?)`,
+    [String(actor || 'Operator').slice(0, 60), String(action).slice(0, 60), String(target).slice(0, 80), String(detail).slice(0, 220)]
   );
-  res.json(rows.map(mapHubRow));
+  const r = queryOne(
+    `SELECT id, actor, action, target, detail, created_at FROM shift_log ORDER BY id DESC LIMIT 1`
+  );
+  return r
+    ? { id: r[0], actor: r[1], action: r[2], target: r[3], detail: r[4], created_at: r[5] }
+    : null;
+}
+
+function getAllHubs() {
+  return queryAll(
+    `SELECT id, name, density, status, inflow, outflow, dwell, lat, lng FROM hubs ORDER BY id`
+  ).map(mapHubRow);
+}
+
+function getActiveDiversions() {
+  return queryAll(
+    `SELECT id, hub_id, hub_name, note, active, created_at, cleared_at FROM diversions ORDER BY active DESC, id DESC LIMIT 20`
+  ).map((r) => ({
+    id: r[0],
+    hub_id: r[1],
+    hub_name: r[2],
+    note: r[3],
+    active: Boolean(r[4]),
+    created_at: r[5],
+    cleared_at: r[6]
+  }));
+}
+
+app.get('/api/hubs', (req, res) => {
+  res.json(getAllHubs());
 });
 
 app.get('/api/hubs/:id', (req, res) => {
@@ -49,6 +87,52 @@ app.get('/api/hubs/:id/platforms', (req, res) => {
   res.json(rows.map((r) => ({ number: r[0], load: r[1], label: densityLabel(r[1]), color: densityColor(r[1]) })));
 });
 
+app.post('/api/hubs/:id/platforms/:number', (req, res) => {
+  const hubId = parsePositiveId(req.params.id);
+  const num = parsePositiveId(req.params.number);
+  if (!hubId || !num) return res.status(400).json({ error: 'invalid hub or platform number' });
+  const { load, notify } = req.body ?? {};
+  if (!validatePlatformLoad(load)) {
+    return res.status(400).json({ error: 'invalid platform load (0..100)' });
+  }
+  const hub = queryOne(`SELECT id, name FROM hubs WHERE id = ?`, [hubId]);
+  if (!hub) return res.status(404).json({ error: 'hub not found' });
+  const existing = queryOne(`SELECT id FROM platforms WHERE hub_id = ? AND number = ?`, [hubId, num]);
+  if (!existing) return res.status(404).json({ error: 'platform not found' });
+  const rounded = Math.round(load);
+  run(`UPDATE platforms SET load = ? WHERE hub_id = ? AND number = ?`, [rounded, hubId, num]);
+  const updated = {
+    hub_id: hubId,
+    number: num,
+    load: rounded,
+    label: densityLabel(rounded),
+    color: densityColor(rounded)
+  };
+  const logEntry = logShiftAction(
+    'Dispatch',
+    'Platform adjusted',
+    `${hub[1]} · P${String(num).padStart(2, '0')}`,
+    `Platform occupancy set to ${rounded}% (${updated.label}).`
+  );
+
+  let createdAlert = null;
+  if (notify && rounded >= 75) {
+    const type = rounded >= 90 ? 'critical' : 'high';
+    const msg = `${hub[1]} platform ${num} at ${rounded}%`;
+    const detail = recommendedActionForDensity(rounded);
+    run(`INSERT INTO alerts (type, message, location, ago) VALUES (?, ?, ?, ?)`, [type, msg, detail, 'just now']);
+    const ar = queryOne(`SELECT id, type, message, location, ago, read FROM alerts ORDER BY id DESC LIMIT 1`);
+    if (ar) {
+      createdAlert = { id: ar[0], type: ar[1], message: ar[2], location: ar[3], ago: ar[4], read: Boolean(ar[5]) };
+    }
+  }
+  save();
+
+  broadcast({ type: 'platform_update', platform: updated, log: logEntry });
+  if (createdAlert) broadcast({ type: 'alert_created', alert: createdAlert });
+  res.json({ platform: updated, alert: createdAlert, log: logEntry });
+});
+
 app.get('/api/hubs/:id/sensors', (req, res) => {
   const id = parsePositiveId(req.params.id);
   if (!id) return res.status(400).json({ error: 'invalid hub id' });
@@ -64,16 +148,25 @@ app.get('/api/predictions', (req, res) => {
   const hubName = typeof req.query.hub === 'string' && req.query.hub.trim()
     ? req.query.hub.trim()
     : 'Sealdah Station';
-  const hub = queryOne(`SELECT id, name, density FROM hubs WHERE name = ?`, [hubName]);
-  if (!hub) return res.status(404).json({ error: 'hub not found' });
+  const r = queryOne(
+    `SELECT id, name, density, status, inflow, outflow, dwell, lat, lng FROM hubs WHERE name = ?`,
+    [hubName]
+  );
+  if (!r) return res.status(404).json({ error: 'hub not found' });
+  const hub = mapHubRow(r);
   const rows = queryAll(
     `SELECT minute_offset, level FROM predictions WHERE hub_id = ? ORDER BY minute_offset`,
-    [hub[0]]
+    [hub.id]
   );
+  const forecasts = rows.length
+    ? rows.map((row) => ({ offset: row[0], level: row[1], action: recommendedActionForDensity(row[1]) }))
+    : computeHubPredictions(hub).map((f) => ({ ...f, action: recommendedActionForDensity(f.level) }));
   res.json({
-    hub: hub[1],
-    now: hub[2],
-    forecasts: rows.map((r) => ({ offset: r[0], level: r[1] }))
+    hub: hub.name,
+    hub_id: hub.id,
+    now: hub.density,
+    action: recommendedActionForDensity(hub.density),
+    forecasts
   });
 });
 
@@ -84,21 +177,16 @@ app.get('/api/routes', (req, res) => {
   const destination = typeof req.query.destination === 'string' && req.query.destination.trim()
     ? req.query.destination.trim()
     : 'Esplanade';
-  const rows = queryAll(
-    `SELECT name, duration, distance, density, recommended FROM routes WHERE origin = ? AND destination = ? ORDER BY recommended DESC, density ASC`,
-    [origin, destination]
-  );
-  res.json(
-    rows.map((r) => ({
-      name: r[0],
-      duration: r[1],
-      distance: r[2],
-      density: r[3],
-      recommended: Boolean(r[4]),
-      label: densityLabel(r[3]),
-      color: densityColor(r[3])
-    }))
-  );
+  const allHubs = getAllHubs();
+  const originHub = allHubs.find((h) => h.name === origin);
+  const destHub = allHubs.find((h) => h.name === destination);
+  if (!originHub || !destHub) {
+    return res.status(404).json({ error: 'origin or destination hub not found' });
+  }
+  if (originHub.id === destHub.id) {
+    return res.json([]);
+  }
+  res.json(computeRoutesForPair(originHub, destHub, allHubs));
 });
 
 app.get('/api/lidar', (req, res) => {
@@ -152,7 +240,7 @@ app.get('/api/analytics', (req, res) => {
 
 app.get('/api/alerts', (req, res) => {
   const rows = queryAll(
-    `SELECT id, type, message, location, ago, read FROM alerts ORDER BY id`
+    `SELECT id, type, message, location, ago, read FROM alerts ORDER BY id DESC`
   );
   res.json(
     rows.map((r) => ({
@@ -166,10 +254,39 @@ app.get('/api/alerts', (req, res) => {
   );
 });
 
+app.post('/api/alerts', (req, res) => {
+  const checked = validateAlertInput(req.body);
+  if (!checked.ok) return res.status(400).json({ error: checked.error });
+  const { type, message, location } = checked.value;
+  run(`INSERT INTO alerts (type, message, location, ago) VALUES (?, ?, ?, ?)`, [
+    type,
+    message,
+    location,
+    'just now'
+  ]);
+  const r = queryOne(`SELECT id, type, message, location, ago, read FROM alerts ORDER BY id DESC LIMIT 1`);
+  const alert = {
+    id: r[0],
+    type: r[1],
+    message: r[2],
+    location: r[3],
+    ago: r[4],
+    read: Boolean(r[5])
+  };
+  const logEntry = logShiftAction('Operator', 'Alert logged', alert.type.toUpperCase(), `${alert.message} — ${alert.location}`);
+  save();
+  broadcast({ type: 'alert_created', alert, log: logEntry });
+  res.status(201).json({ alert, log: logEntry });
+});
+
 app.post('/api/alerts/read-all', (req, res) => {
   const result = run(`UPDATE alerts SET read = 1 WHERE read = 0`);
+  const logEntry = result.changes > 0
+    ? logShiftAction('Operator', 'Alerts cleared', 'Queue', `Marked ${result.changes} alerts as read.`)
+    : null;
   save();
-  res.json({ ok: true, updated: result.changes });
+  broadcast({ type: 'alerts_sync', log: logEntry });
+  res.json({ ok: true, updated: result.changes, log: logEntry });
 });
 
 app.post('/api/alerts/:id/read', (req, res) => {
@@ -182,14 +299,36 @@ app.post('/api/alerts/:id/read', (req, res) => {
   res.json({ ok: true, id });
 });
 
+app.post('/api/alerts/:id/reopen', (req, res) => {
+  const id = parsePositiveId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'invalid alert id' });
+  const existing = queryOne(`SELECT id FROM alerts WHERE id = ?`, [id]);
+  if (!existing) return res.status(404).json({ error: 'alert not found' });
+  run(`UPDATE alerts SET read = 0 WHERE id = ?`, [id]);
+  save();
+  res.json({ ok: true, id });
+});
+
+app.delete('/api/alerts/:id', (req, res) => {
+  const id = parsePositiveId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'invalid alert id' });
+  const existing = queryOne(`SELECT id, message FROM alerts WHERE id = ?`, [id]);
+  if (!existing) return res.status(404).json({ error: 'alert not found' });
+  run(`DELETE FROM alerts WHERE id = ?`, [id]);
+  const logEntry = logShiftAction('Operator', 'Alert removed', `#${id}`, existing[1]);
+  save();
+  broadcast({ type: 'alert_deleted', id, log: logEntry });
+  res.json({ ok: true, id, log: logEntry });
+});
+
 app.post('/api/hubs/:id/density', (req, res) => {
   const id = parsePositiveId(req.params.id);
   if (!id) return res.status(400).json({ error: 'invalid hub id' });
-  const { density } = req.body ?? {};
+  const { density, reason } = req.body ?? {};
   if (!validateDensity(density)) {
     return res.status(400).json({ error: 'invalid density' });
   }
-  const existing = queryOne(`SELECT id FROM hubs WHERE id = ?`, [id]);
+  const existing = queryOne(`SELECT id, name, density FROM hubs WHERE id = ?`, [id]);
   if (!existing) return res.status(404).json({ error: 'hub not found' });
   const rounded = Math.round(density);
   run(`UPDATE hubs SET density = ?, status = ? WHERE id = ?`, [
@@ -197,6 +336,15 @@ app.post('/api/hubs/:id/density', (req, res) => {
     densityLabel(rounded),
     id
   ]);
+  const cleanReason = typeof reason === 'string' && reason.trim()
+    ? reason.trim().slice(0, 120)
+    : 'Manual control-room calibration';
+  const logEntry = logShiftAction(
+    'Dispatch',
+    'Density override',
+    existing[1],
+    `${existing[2]}% → ${rounded}% (${cleanReason})`
+  );
   save();
   const r = queryOne(`SELECT id, name, density, status FROM hubs WHERE id = ?`, [id]);
   const updated = {
@@ -207,8 +355,114 @@ app.post('/api/hubs/:id/density', (req, res) => {
     label: densityLabel(r[2]),
     color: densityColor(r[2])
   };
-  broadcast({ type: 'crowd_update', hubs: [updated], ts: new Date().toISOString() });
-  res.json(updated);
+  broadcast({ type: 'crowd_update', hubs: [updated], log: logEntry, ts: new Date().toISOString() });
+  res.json({ ...updated, log: logEntry });
+});
+
+app.get('/api/diversions', (req, res) => {
+  res.json(getActiveDiversions());
+});
+
+app.post('/api/diversions', (req, res) => {
+  const hubId = parsePositiveId(req.body?.hub_id);
+  const noteRaw = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+  if (!hubId) return res.status(400).json({ error: 'valid hub_id required' });
+  const hub = queryOne(`SELECT id, name, density FROM hubs WHERE id = ?`, [hubId]);
+  if (!hub) return res.status(404).json({ error: 'hub not found' });
+  const note = (noteRaw || `Divert surface arrivals away from ${hub[1]} via Metro interchange.`).slice(0, 160);
+
+  // Close any prior active diversion on same hub so duplicates don't pile up
+  run(`UPDATE diversions SET active = 0, cleared_at = datetime('now') WHERE hub_id = ? AND active = 1`, [hubId]);
+  run(`INSERT INTO diversions (hub_id, hub_name, note, active) VALUES (?, ?, ?, 1)`, [hubId, hub[1], note]);
+  run(`INSERT INTO alerts (type, message, location, ago) VALUES (?, ?, ?, ?)`, [
+    hub[2] >= 90 ? 'critical' : 'high',
+    `Diversion active: ${hub[1]}`,
+    note,
+    'just now'
+  ]);
+  const ar = queryOne(`SELECT id, type, message, location, ago, read FROM alerts ORDER BY id DESC LIMIT 1`);
+  const createdAlert = ar
+    ? { id: ar[0], type: ar[1], message: ar[2], location: ar[3], ago: ar[4], read: Boolean(ar[5]) }
+    : null;
+  const logEntry = logShiftAction('Dispatch', 'Diversion active', hub[1], note);
+  save();
+
+  const diversions = getActiveDiversions();
+  broadcast({ type: 'diversion_update', diversions, log: logEntry });
+  if (createdAlert) broadcast({ type: 'alert_created', alert: createdAlert });
+  res.status(201).json({ diversions, alert: createdAlert, log: logEntry });
+});
+
+app.post('/api/diversions/:id/clear', (req, res) => {
+  const id = parsePositiveId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'invalid diversion id' });
+  const existing = queryOne(`SELECT id, hub_name FROM diversions WHERE id = ? AND active = 1`, [id]);
+  if (!existing) return res.status(404).json({ error: 'active diversion not found' });
+  run(`UPDATE diversions SET active = 0, cleared_at = datetime('now') WHERE id = ?`, [id]);
+  const logEntry = logShiftAction('Dispatch', 'Diversion cleared', existing[1], 'Normal station flow restored.');
+  save();
+  const diversions = getActiveDiversions();
+  broadcast({ type: 'diversion_update', diversions, log: logEntry });
+  res.json({ ok: true, diversions, log: logEntry });
+});
+
+app.get('/api/shift-log', (req, res) => {
+  const rows = queryAll(
+    `SELECT id, actor, action, target, detail, created_at FROM shift_log ORDER BY id DESC LIMIT 25`
+  );
+  res.json(
+    rows.map((r) => ({
+      id: r[0],
+      actor: r[1],
+      action: r[2],
+      target: r[3],
+      detail: r[4],
+      created_at: r[5]
+    }))
+  );
+});
+
+app.get('/api/simulation', (req, res) => {
+  res.json({ enabled: simulationEnabled });
+});
+
+app.post('/api/simulation', (req, res) => {
+  const enabled = req.body?.enabled;
+  if (typeof enabled !== 'boolean') {
+    return res.status(400).json({ error: 'enabled must be a boolean' });
+  }
+  simulationEnabled = enabled;
+  const logEntry = logShiftAction(
+    'Control Room',
+    enabled ? 'Stream resumed' : 'Stream paused',
+    'Auto-telemetry',
+    enabled ? '3-second live drift resumed.' : 'Telemetry held steady for manual entry.'
+  );
+  save();
+  broadcast({ type: 'simulation_state', enabled: simulationEnabled, log: logEntry });
+  res.json({ enabled: simulationEnabled, log: logEntry });
+});
+
+app.get('/api/export/csv', (req, res) => {
+  const hubs = getAllHubs();
+  const activeDivHubIds = new Set(getActiveDiversions().filter((d) => d.active).map((d) => d.hub_id));
+  const headers = ['Hub', 'Density %', 'Band', 'Inflow/hr', 'Outflow/hr', 'Dwell min', 'Active Diversion', 'Lat', 'Lng'];
+  const rows = hubs.map((h) => [
+    h.name,
+    h.density,
+    h.label,
+    h.inflow,
+    h.outflow,
+    h.dwell,
+    activeDivHubIds.has(h.id) ? 'Yes' : 'No',
+    h.lat,
+    h.lng
+  ]);
+  const csv = formatCSV(headers, rows);
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="crowdflow-snapshot-${stamp}.csv"`);
+  res.send(csv);
 });
 
 app.use('/api', (req, res) => {
@@ -234,7 +488,7 @@ wss.on('connection', (ws) => {
   clients.add(ws);
   ws.on('close', () => clients.delete(ws));
   ws.on('error', () => clients.delete(ws));
-  ws.send(JSON.stringify({ type: 'hello', clients: clients.size }));
+  ws.send(JSON.stringify({ type: 'hello', clients: clients.size, simulation: simulationEnabled }));
 });
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -243,6 +497,7 @@ const HOST = '0.0.0.0';
 init()
   .then(() => {
     setInterval(() => {
+      if (!simulationEnabled) return;
       const hubs = queryAll(`SELECT id, name, density FROM hubs ORDER BY id`);
       const updates = [];
       for (const h of hubs) {

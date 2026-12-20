@@ -75,11 +75,42 @@ export async function init(options = {}) {
     peak INTEGER NOT NULL,
     sensors_online INTEGER NOT NULL
   )`);
+  db.run(`CREATE TABLE IF NOT EXISTS diversions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hub_id INTEGER NOT NULL,
+    hub_name TEXT NOT NULL,
+    note TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    cleared_at TEXT
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS shift_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor TEXT NOT NULL DEFAULT 'Control Room',
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
 
   const countRow = queryOne(`SELECT COUNT(*) AS c FROM hubs`);
   const count = countRow ? countRow[0] : 0;
   if (count === 0) {
     seed();
+    save();
+  }
+
+  const logCountRow = queryOne(`SELECT COUNT(*) AS c FROM shift_log`);
+  const logCount = logCountRow ? logCountRow[0] : 0;
+  if (logCount === 0) {
+    db.run(
+      `INSERT INTO shift_log (actor, action, target, detail) VALUES (?, ?, ?, ?)`,
+      ['Control Room', 'Shift opened', 'Kolkata Network', 'All 6 transit hubs and 108 LiDAR nodes verified online.']
+    );
+    db.run(
+      `INSERT INTO shift_log (actor, action, target, detail) VALUES (?, ?, ?, ?)`,
+      ['Auto-Monitor', 'Threshold watch', 'Sealdah Station', 'Elevated evening rush inflow detected; diversion standby active.']
+    );
     save();
   }
 
