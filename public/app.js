@@ -186,21 +186,75 @@ function updateClock() {
   }
 }
 
-async function fetchJSON(url, opts) {
-  const res = await fetch(url, opts);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+async function fetchJSON(url, opts = {}) {
+  const method = (opts.method || 'GET').toUpperCase();
+  const headers = {
+    Accept: 'application/json',
+    ...(opts.headers || {})
+  };
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...(method === 'GET' ? { cache: 'no-store' } : {}),
+    ...opts,
+    headers
+  });
+
+  const contentType = res.headers.get('content-type') || '';
+  const text = await res.text();
+  let data = null;
+  let parsedOk = false;
+
+  if (text) {
+    try {
+      data = JSON.parse(text);
+      parsedOk = true;
+    } catch {
+      parsedOk = false;
+    }
+  }
+
+  if (!res.ok) {
+    const serverMsg = parsedOk && data && typeof data === 'object' ? data.error : null;
+    throw new Error(serverMsg || `HTTP ${res.status} from ${url}`);
+  }
+
+  if (!parsedOk) {
+    const isHtml = contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(text);
+    if (isHtml) {
+      throw new Error(
+        `Session expired or API server unavailable (${url} returned HTML instead of JSON).`
+      );
+    }
+    throw new Error(`Invalid JSON received from ${url}.`);
+  }
+
   return data;
 }
 
+function requireArray(value, url) {
+  if (!Array.isArray(value)) {
+    throw new Error(`Unexpected response format from ${url} (expected a list).`);
+  }
+  return value;
+}
+
+function requireObject(value, url) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`Unexpected response format from ${url} (expected an object).`);
+  }
+  return value;
+}
+
 async function loadInitialData() {
+  const routesUrl = `/api/routes?origin=${encodeURIComponent(state.routeOrigin)}&destination=${encodeURIComponent(state.routeDest)}`;
+  const predictionsUrl = `/api/predictions?hub=${encodeURIComponent(state.forecastHub)}`;
   const [hubs, platforms, howrahSensors, predictions, routes, lidar, analytics, alerts, diversions, shiftLog, sim] =
     await Promise.all([
       fetchJSON('/api/hubs'),
       fetchJSON('/api/hubs/3/platforms'),
       fetchJSON('/api/hubs/3/sensors'),
-      fetchJSON(`/api/predictions?hub=${encodeURIComponent(state.forecastHub)}`),
-      fetchJSON(`/api/routes?origin=${encodeURIComponent(state.routeOrigin)}&destination=${encodeURIComponent(state.routeDest)}`),
+      fetchJSON(predictionsUrl),
+      fetchJSON(routesUrl),
       fetchJSON('/api/lidar'),
       fetchJSON('/api/analytics'),
       fetchJSON('/api/alerts'),
@@ -208,17 +262,17 @@ async function loadInitialData() {
       fetchJSON('/api/shift-log'),
       fetchJSON('/api/simulation')
     ]);
-  state.hubs = hubs;
-  state.platforms = platforms;
-  state.howrahSensors = howrahSensors;
-  state.predictions = predictions;
-  state.routes = routes;
-  state.lidar = lidar;
-  state.analytics = analytics;
-  state.alerts = alerts;
-  state.diversions = diversions;
-  state.shiftLog = shiftLog;
-  state.simulationEnabled = Boolean(sim.enabled);
+  state.hubs = requireArray(hubs, '/api/hubs');
+  state.platforms = requireArray(platforms, '/api/hubs/3/platforms');
+  state.howrahSensors = requireObject(howrahSensors, '/api/hubs/3/sensors');
+  state.predictions = requireObject(predictions, '/api/predictions');
+  state.routes = requireArray(routes, '/api/routes');
+  state.lidar = requireObject(lidar, '/api/lidar');
+  state.analytics = requireObject(analytics, '/api/analytics');
+  state.alerts = requireArray(alerts, '/api/alerts');
+  state.diversions = requireArray(diversions, '/api/diversions');
+  state.shiftLog = requireArray(shiftLog, '/api/shift-log');
+  state.simulationEnabled = Boolean(requireObject(sim, '/api/simulation').enabled);
   updateAlertBadge();
   updateSimulationUI();
 }
@@ -236,7 +290,8 @@ function updateSimulationUI() {
 }
 
 function updateAlertBadge() {
-  const unread = state.alerts.filter((a) => !a.read).length;
+  const list = Array.isArray(state.alerts) ? state.alerts : [];
+  const unread = list.filter((a) => !a.read).length;
   navAlertCount.textContent = String(unread);
   navAlertCount.classList.toggle('zero', unread === 0);
 }
@@ -1553,9 +1608,10 @@ async function refreshRoutes() {
     return;
   }
   try {
-    state.routes = await fetchJSON(
+    const routes = await fetchJSON(
       `/api/routes?origin=${encodeURIComponent(state.routeOrigin)}&destination=${encodeURIComponent(state.routeDest)}`
     );
+    state.routes = requireArray(routes, '/api/routes');
     state.selectedRouteIdx = 0;
     render();
   } catch (err) {
@@ -1566,7 +1622,8 @@ async function refreshRoutes() {
 async function refreshPredictions(hubName) {
   try {
     state.forecastHub = hubName;
-    state.predictions = await fetchJSON(`/api/predictions?hub=${encodeURIComponent(hubName)}`);
+    const preds = await fetchJSON(`/api/predictions?hub=${encodeURIComponent(hubName)}`);
+    state.predictions = requireObject(preds, '/api/predictions');
     render();
   } catch (err) {
     showToast(`Forecast lookup failed: ${err.message}`, 'error');
@@ -2099,6 +2156,7 @@ function connectWS() {
         if (state.route === 'alerts') render();
       } else if (data.type === 'alerts_sync') {
         fetchJSON('/api/alerts').then((list) => {
+          if (!Array.isArray(list)) return;
           state.alerts = list;
           updateAlertBadge();
           if (state.route === 'alerts') render();
@@ -2217,7 +2275,20 @@ async function boot() {
   try {
     await loadInitialData();
   } catch (err) {
-    appEl.innerHTML = `<div class="panel"><div class="panel-body">Unable to load transit telemetry (${esc(err.message)}).</div></div>`;
+    const detail = err?.message || 'Unknown error';
+    appEl.innerHTML = `
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title">Telemetry Connection Error</span>
+        </div>
+        <div class="panel-body">
+          <p style="margin:0 0 12px;">Unable to load transit telemetry: ${esc(detail)}</p>
+          <p style="margin:0 0 16px; color: var(--ink-2); font-size: 13px;">Reload to refresh your session, or verify that the CrowdFlow API server is running.</p>
+          <button type="button" class="btn btn-primary" id="retry-boot-btn">Retry</button>
+        </div>
+      </div>`;
+    const retryBtn = document.getElementById('retry-boot-btn');
+    if (retryBtn) retryBtn.addEventListener('click', () => location.reload());
     return;
   }
 
