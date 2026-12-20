@@ -5,16 +5,17 @@ const SQL = require('sql.js');
   const db = new DB();
   db.run('CREATE TABLE t (a INTEGER, b TEXT)');
   db.run('INSERT INTO t VALUES (?, ?)', [1, 'hello']);
-  db.run('INSERT INTO t VALUES (?, ?)', [2, 'world']);
   const stmt = db.prepare('SELECT * FROM t');
+  console.log('columns:', JSON.stringify(stmt.columns()));
   const rows = [];
-  while (stmt.step()) rows.push(stmt.get());
+  while (stmt.step()) {
+    const cols = stmt.columns();
+    const obj = {};
+    cols.forEach((c, i) => (obj[c.name] = stmt.get()[i]));
+    rows.push(obj);
+  }
   console.log('rows:', JSON.stringify(rows));
   stmt.free();
-  // named columns via exec
-  const named = [];
-  db.exec('SELECT * FROM t', (row) => named.push(row));
-  console.log('named:', JSON.stringify(named));
   db.close();
   console.log('OK');
 })().catch((e) => { console.error('ERR', e); process.exit(1); });
